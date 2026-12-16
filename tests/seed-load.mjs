@@ -1,0 +1,20 @@
+import {DatabaseSync} from 'node:sqlite';
+import {randomUUID,randomBytes,createHash} from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
+import {execFileSync} from 'node:child_process';
+const dir=process.env.DATA_DIR||'/var/lib/han-sing',db=new DatabaseSync(path.join(dir,'han-sing.sqlite'));
+db.exec('PRAGMA busy_timeout=5000;');
+const users=Array.from({length:30},(_,i)=>({id:randomUUID(),token:randomBytes(24).toString('base64url'),name:i===0?'负载房主':i===1?'负载演唱者':i===2?'负载主持':`负载观众${i-2}`}));
+const song=db.prepare("SELECT * FROM songs WHERE status='ready' AND title='440Hz伴奏与880Hz人声' ORDER BY created DESC LIMIT 1").get();
+if(!song)throw Error('Validated backing fixture missing');
+const party={id:randomUUID(),code:randomBytes(5).toString('hex')},sid=randomUUID();
+db.exec('BEGIN IMMEDIATE');
+try{for(const u of users)db.prepare('INSERT INTO users(id,name,token_hash,created) VALUES(?,?,?,?)').run(u.id,u.name,createHash('sha256').update(u.token).digest('hex'),Date.now());db.prepare('INSERT INTO parties VALUES(?,?,?,?,?,?,NULL)').run(party.id,party.code,'30端持续媒体验证',users[0].id,'active',Date.now());for(let i=0;i<users.length;i++)db.prepare('INSERT INTO members(party,user,role,joined) VALUES(?,?,?,?)').run(party.id,users[i].id,i===0?'admin':i===2?'host':'audience',Date.now());const folder=path.join(dir,'songs',sid);fs.mkdirSync(folder,{recursive:true});for(const name of ['backing.s16','backing.m4a','backing.flac'])fs.copyFileSync(path.join(dir,'songs',song.id,name),path.join(folder,name));db.prepare("INSERT INTO songs(id,party,owner,title,status,duration,sha256,lyrics,timed,created) VALUES(?,?,?,?,'ready',?,?,?,?,?)").run(sid,party.id,users[1].id,'持续媒体测试曲',song.duration,song.sha256,'测试歌词',JSON.stringify([{text:'持续媒体测试',time:0}]),Date.now());db.exec('COMMIT');}catch(e){db.exec('ROLLBACK');throw e;}
+const fixtureFolder=path.join(dir,'songs',sid);
+execFileSync('ffmpeg',['-nostdin','-y','-v','error','-stream_loop','-1','-i',path.join(fixtureFolder,'backing.m4a'),'-t','180','-ar','48000','-ac','2','-f','s16le',path.join(fixtureFolder,'long.s16')]);
+fs.renameSync(path.join(fixtureFolder,'long.s16'),path.join(fixtureFolder,'backing.s16'));
+execFileSync('ffmpeg',['-nostdin','-y','-v','error','-f','s16le','-ar','48000','-ac','2','-i',path.join(fixtureFolder,'backing.s16'),'-c:a','aac','-b:a','128k','-movflags','+faststart',path.join(fixtureFolder,'long.m4a')]);
+fs.renameSync(path.join(fixtureFolder,'long.m4a'),path.join(fixtureFolder,'backing.m4a'));
+db.prepare('UPDATE songs SET duration=180 WHERE id=?').run(sid);
+console.log(JSON.stringify({party,users,song:sid,duration:180}));db.close();

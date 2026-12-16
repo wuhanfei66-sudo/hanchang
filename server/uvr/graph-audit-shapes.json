@@ -1,0 +1,6893 @@
+{
+  "nodes": [
+    {
+      "op": "Conv",
+      "ins": [
+        "input",
+        "685",
+        "686"
+      ],
+      "outs": [
+        "684"
+      ],
+      "attrs": {
+        "dilations": [
+          1,
+          1
+        ],
+        "group": 1,
+        "kernel_shape": [
+          1,
+          1
+        ],
+        "pads": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "strides": [
+          1,
+          1
+        ]
+      }
+    },
+    {
+      "op": "Relu",
+      "ins": [
+        "684"
+      ],
+      "outs": [
+        "447"
+      ],
+      "attrs": {}
+    },
+    {
+      "op": "Transpose",
+      "ins": [
+        "447"
+      ],
+      "outs": [
+        "448"
+      ],
+      "attrs": {
+        "perm": [
+          0,
+          1,
+          3,
+          2
+        ]
+      }
+    },
+    {
+      "op": "Conv",
+      "ins": [
+        "448",
+        "688",
+        "689"
+      ],
+      "outs": [
+        "687"
+      ],
+      "attrs": {
+        "dilations": [
+          1,
+          1
+        ],
+        "group": 1,
+        "kernel_shape": [
+          3,
+          3
+        ],
+        "pads": [
+          1,
+          1,
+          1,
+          1
+        ],
+        "strides": [
+          1,
+          1
+        ]
+      }
+    },
+    {
+      "op": "Relu",
+      "ins": [
+        "687"
+      ],
+      "outs": [
+        "451"
+      ],
+      "attrs": {}
+    },
+    {
+      "op": "Conv",
+      "ins": [
+        "451",
+        "691",
+        "692"
+      ],
+      "outs": [
+        "690"
+      ],
+      "attrs": {
+        "dilations": [
+          1,
+          1
+        ],
+        "group": 1,
+        "kernel_shape": [
+          3,
+          3
+        ],
+        "pads": [
+          1,
+          1,
+          1,
+          1
+        ],
+        "strides": [
+          1,
+          1
+        ]
+      }
+    },
+    {
+      "op": "Relu",
+      "ins": [
+        "690"
+      ],
+      "outs": [
+        "454"
+      ],
+      "attrs": {}
+    },
+    {
+      "op": "Conv",
+      "ins": [
+        "454",
+        "694",
+        "695"
+      ],
+      "outs": [
+        "693"
+      ],
+      "attrs": {
+        "dilations": [
+          1,
+          1
+        ],
+        "group": 1,
+        "kernel_shape": [
+          3,
+          3
+        ],
+        "pads": [
+          1,
+          1,
+          1,
+          1
+        ],
+        "strides": [
+          1,
+          1
+        ]
+      }
+    },
+    {
+      "op": "Relu",
+      "ins": [
+        "693"
+      ],
+      "outs": [
+        "457"
+      ],
+      "attrs": {}
+    },
+    {
+      "op": "MatMul",
+      "ins": [
+        "457",
+        "801"
+      ],
+      "outs": [
+        "459"
+      ],
+      "attrs": {}
+    },
+    {
+      "op": "BatchNormalization",
+      "ins": [
+        "459",
+        "encoding_blocks.0.tdf.1.weight",
+        "encoding_blocks.0.tdf.1.bias",
+        "encoding_blocks.0.tdf.1.running_mean",
+        "encoding_blocks.0.tdf.1.running_var"
+      ],
+      "outs": [
+        "460"
+      ],
+      "attrs": {
+        "epsilon": null,
+        "momentum": null
+      }
+    },
+    {
+      "op": "Relu",
+      "ins": [
+        "460"
+      ],
+      "outs": [
+        "461"
+      ],
+      "attrs": {}
+    },
+    {
+      "op": "MatMul",
+      "ins": [
+        "461",
+        "802"
+      ],
+      "outs": [
+        "463"
+      ],
+      "attrs": {}
+    },
+    {
+      "op": "BatchNormalization",
+      "ins": [
+        "463",
+        "encoding_blocks.0.tdf.4.weight",
+        "encoding_blocks.0.tdf.4.bias",
+        "encoding_blocks.0.tdf.4.running_mean",
+        "encoding_blocks.0.tdf.4.running_var"
+      ],
+      "outs": [
+        "464"
+      ],
+      "attrs": {
+        "epsilon": null,
+        "momentum": null
+      }
+    },
+    {
+      "op": "Relu",
+      "ins": [
+        "464"
+      ],
+      "outs": [
+        "465"
+      ],
+      "attrs": {}
+    },
+    {
+      "op": "Add",
+      "ins": [
+        "457",
+        "465"
+      ],
+      "outs": [
+        "466"
+      ],
+      "attrs": {}
+    },
+    {
+      "op": "Conv",
+      "ins": [
+        "466",
+        "697",
+        "698"
+      ],
+      "outs": [
+        "696"
+      ],
+      "attrs": {
+        "dilations": [
+          1,
+          1
+        ],
+        "group": 1,
+        "kernel_shape": [
+          2,
+          2
+        ],
+        "pads": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "strides": [
+          2,
+          2
+        ]
+      }
+    },
+    {
+      "op": "Relu",
+      "ins": [
+        "696"
+      ],
+      "outs": [
+        "469"
+      ],
+      "attrs": {}
+    },
+    {
+      "op": "Conv",
+      "ins": [
+        "469",
+        "700",
+        "701"
+      ],
+      "outs": [
+        "699"
+      ],
+      "attrs": {
+        "dilations": [
+          1,
+          1
+        ],
+        "group": 1,
+        "kernel_shape": [
+          3,
+          3
+        ],
+        "pads": [
+          1,
+          1,
+          1,
+          1
+        ],
+        "strides": [
+          1,
+          1
+        ]
+      }
+    },
+    {
+      "op": "Relu",
+      "ins": [
+        "699"
+      ],
+      "outs": [
+        "472"
+      ],
+      "attrs": {}
+    },
+    {
+      "op": "Conv",
+      "ins": [
+        "472",
+        "703",
+        "704"
+      ],
+      "outs": [
+        "702"
+      ],
+      "attrs": {
+        "dilations": [
+          1,
+          1
+        ],
+        "group": 1,
+        "kernel_shape": [
+          3,
+          3
+        ],
+        "pads": [
+          1,
+          1,
+          1,
+          1
+        ],
+        "strides": [
+          1,
+          1
+        ]
+      }
+    },
+    {
+      "op": "Relu",
+      "ins": [
+        "702"
+      ],
+      "outs": [
+        "475"
+      ],
+      "attrs": {}
+    },
+    {
+      "op": "Conv",
+      "ins": [
+        "475",
+        "706",
+        "707"
+      ],
+      "outs": [
+        "705"
+      ],
+      "attrs": {
+        "dilations": [
+          1,
+          1
+        ],
+        "group": 1,
+        "kernel_shape": [
+          3,
+          3
+        ],
+        "pads": [
+          1,
+          1,
+          1,
+          1
+        ],
+        "strides": [
+          1,
+          1
+        ]
+      }
+    },
+    {
+      "op": "Relu",
+      "ins": [
+        "705"
+      ],
+      "outs": [
+        "478"
+      ],
+      "attrs": {}
+    },
+    {
+      "op": "MatMul",
+      "ins": [
+        "478",
+        "803"
+      ],
+      "outs": [
+        "480"
+      ],
+      "attrs": {}
+    },
+    {
+      "op": "BatchNormalization",
+      "ins": [
+        "480",
+        "encoding_blocks.1.tdf.1.weight",
+        "encoding_blocks.1.tdf.1.bias",
+        "encoding_blocks.1.tdf.1.running_mean",
+        "encoding_blocks.1.tdf.1.running_var"
+      ],
+      "outs": [
+        "481"
+      ],
+      "attrs": {
+        "epsilon": null,
+        "momentum": null
+      }
+    },
+    {
+      "op": "Relu",
+      "ins": [
+        "481"
+      ],
+      "outs": [
+        "482"
+      ],
+      "attrs": {}
+    },
+    {
+      "op": "MatMul",
+      "ins": [
+        "482",
+        "804"
+      ],
+      "outs": [
+        "484"
+      ],
+      "attrs": {}
+    },
+    {
+      "op": "BatchNormalization",
+      "ins": [
+        "484",
+        "encoding_blocks.1.tdf.4.weight",
+        "encoding_blocks.1.tdf.4.bias",
+        "encoding_blocks.1.tdf.4.running_mean",
+        "encoding_blocks.1.tdf.4.running_var"
+      ],
+      "outs": [
+        "485"
+      ],
+      "attrs": {
+        "epsilon": null,
+        "momentum": null
+      }
+    },
+    {
+      "op": "Relu",
+      "ins": [
+        "485"
+      ],
+      "outs": [
+        "486"
+      ],
+      "attrs": {}
+    },
+    {
+      "op": "Add",
+      "ins": [
+        "478",
+        "486"
+      ],
+      "outs": [
+        "487"
+      ],
+      "attrs": {}
+    },
+    {
+      "op": "Conv",
+      "ins": [
+        "487",
+        "709",
+        "710"
+      ],
+      "outs": [
+        "708"
+      ],
+      "attrs": {
+        "dilations": [
+          1,
+          1
+        ],
+        "group": 1,
+        "kernel_shape": [
+          2,
+          2
+        ],
+        "pads": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "strides": [
+          2,
+          2
+        ]
+      }
+    },
+    {
+      "op": "Relu",
+      "ins": [
+        "708"
+      ],
+      "outs": [
+        "490"
+      ],
+      "attrs": {}
+    },
+    {
+      "op": "Conv",
+      "ins": [
+        "490",
+        "712",
+        "713"
+      ],
+      "outs": [
+        "711"
+      ],
+      "attrs": {
+        "dilations": [
+          1,
+          1
+        ],
+        "group": 1,
+        "kernel_shape": [
+          3,
+          3
+        ],
+        "pads": [
+          1,
+          1,
+          1,
+          1
+        ],
+        "strides": [
+          1,
+          1
+        ]
+      }
+    },
+    {
+      "op": "Relu",
+      "ins": [
+        "711"
+      ],
+      "outs": [
+        "493"
+      ],
+      "attrs": {}
+    },
+    {
+      "op": "Conv",
+      "ins": [
+        "493",
+        "715",
+        "716"
+      ],
+      "outs": [
+        "714"
+      ],
+      "attrs": {
+        "dilations": [
+          1,
+          1
+        ],
+        "group": 1,
+        "kernel_shape": [
+          3,
+          3
+        ],
+        "pads": [
+          1,
+          1,
+          1,
+          1
+        ],
+        "strides": [
+          1,
+          1
+        ]
+      }
+    },
+    {
+      "op": "Relu",
+      "ins": [
+        "714"
+      ],
+      "outs": [
+        "496"
+      ],
+      "attrs": {}
+    },
+    {
+      "op": "Conv",
+      "ins": [
+        "496",
+        "718",
+        "719"
+      ],
+      "outs": [
+        "717"
+      ],
+      "attrs": {
+        "dilations": [
+          1,
+          1
+        ],
+        "group": 1,
+        "kernel_shape": [
+          3,
+          3
+        ],
+        "pads": [
+          1,
+          1,
+          1,
+          1
+        ],
+        "strides": [
+          1,
+          1
+        ]
+      }
+    },
+    {
+      "op": "Relu",
+      "ins": [
+        "717"
+      ],
+      "outs": [
+        "499"
+      ],
+      "attrs": {}
+    },
+    {
+      "op": "MatMul",
+      "ins": [
+        "499",
+        "805"
+      ],
+      "outs": [
+        "501"
+      ],
+      "attrs": {}
+    },
+    {
+      "op": "BatchNormalization",
+      "ins": [
+        "501",
+        "encoding_blocks.2.tdf.1.weight",
+        "encoding_blocks.2.tdf.1.bias",
+        "encoding_blocks.2.tdf.1.running_mean",
+        "encoding_blocks.2.tdf.1.running_var"
+      ],
+      "outs": [
+        "502"
+      ],
+      "attrs": {
+        "epsilon": null,
+        "momentum": null
+      }
+    },
+    {
+      "op": "Relu",
+      "ins": [
+        "502"
+      ],
+      "outs": [
+        "503"
+      ],
+      "attrs": {}
+    },
+    {
+      "op": "MatMul",
+      "ins": [
+        "503",
+        "806"
+      ],
+      "outs": [
+        "505"
+      ],
+      "attrs": {}
+    },
+    {
+      "op": "BatchNormalization",
+      "ins": [
+        "505",
+        "encoding_blocks.2.tdf.4.weight",
+        "encoding_blocks.2.tdf.4.bias",
+        "encoding_blocks.2.tdf.4.running_mean",
+        "encoding_blocks.2.tdf.4.running_var"
+      ],
+      "outs": [
+        "506"
+      ],
+      "attrs": {
+        "epsilon": null,
+        "momentum": null
+      }
+    },
+    {
+      "op": "Relu",
+      "ins": [
+        "506"
+      ],
+      "outs": [
+        "507"
+      ],
+      "attrs": {}
+    },
+    {
+      "op": "Add",
+      "ins": [
+        "499",
+        "507"
+      ],
+      "outs": [
+        "508"
+      ],
+      "attrs": {}
+    },
+    {
+      "op": "Conv",
+      "ins": [
+        "508",
+        "721",
+        "722"
+      ],
+      "outs": [
+        "720"
+      ],
+      "attrs": {
+        "dilations": [
+          1,
+          1
+        ],
+        "group": 1,
+        "kernel_shape": [
+          2,
+          2
+        ],
+        "pads": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "strides": [
+          2,
+          2
+        ]
+      }
+    },
+    {
+      "op": "Relu",
+      "ins": [
+        "720"
+      ],
+      "outs": [
+        "511"
+      ],
+      "attrs": {}
+    },
+    {
+      "op": "Conv",
+      "ins": [
+        "511",
+        "724",
+        "725"
+      ],
+      "outs": [
+        "723"
+      ],
+      "attrs": {
+        "dilations": [
+          1,
+          1
+        ],
+        "group": 1,
+        "kernel_shape": [
+          3,
+          3
+        ],
+        "pads": [
+          1,
+          1,
+          1,
+          1
+        ],
+        "strides": [
+          1,
+          1
+        ]
+      }
+    },
+    {
+      "op": "Relu",
+      "ins": [
+        "723"
+      ],
+      "outs": [
+        "514"
+      ],
+      "attrs": {}
+    },
+    {
+      "op": "Conv",
+      "ins": [
+        "514",
+        "727",
+        "728"
+      ],
+      "outs": [
+        "726"
+      ],
+      "attrs": {
+        "dilations": [
+          1,
+          1
+        ],
+        "group": 1,
+        "kernel_shape": [
+          3,
+          3
+        ],
+        "pads": [
+          1,
+          1,
+          1,
+          1
+        ],
+        "strides": [
+          1,
+          1
+        ]
+      }
+    },
+    {
+      "op": "Relu",
+      "ins": [
+        "726"
+      ],
+      "outs": [
+        "517"
+      ],
+      "attrs": {}
+    },
+    {
+      "op": "Conv",
+      "ins": [
+        "517",
+        "730",
+        "731"
+      ],
+      "outs": [
+        "729"
+      ],
+      "attrs": {
+        "dilations": [
+          1,
+          1
+        ],
+        "group": 1,
+        "kernel_shape": [
+          3,
+          3
+        ],
+        "pads": [
+          1,
+          1,
+          1,
+          1
+        ],
+        "strides": [
+          1,
+          1
+        ]
+      }
+    },
+    {
+      "op": "Relu",
+      "ins": [
+        "729"
+      ],
+      "outs": [
+        "520"
+      ],
+      "attrs": {}
+    },
+    {
+      "op": "MatMul",
+      "ins": [
+        "520",
+        "807"
+      ],
+      "outs": [
+        "522"
+      ],
+      "attrs": {}
+    },
+    {
+      "op": "BatchNormalization",
+      "ins": [
+        "522",
+        "encoding_blocks.3.tdf.1.weight",
+        "encoding_blocks.3.tdf.1.bias",
+        "encoding_blocks.3.tdf.1.running_mean",
+        "encoding_blocks.3.tdf.1.running_var"
+      ],
+      "outs": [
+        "523"
+      ],
+      "attrs": {
+        "epsilon": null,
+        "momentum": null
+      }
+    },
+    {
+      "op": "Relu",
+      "ins": [
+        "523"
+      ],
+      "outs": [
+        "524"
+      ],
+      "attrs": {}
+    },
+    {
+      "op": "MatMul",
+      "ins": [
+        "524",
+        "808"
+      ],
+      "outs": [
+        "526"
+      ],
+      "attrs": {}
+    },
+    {
+      "op": "BatchNormalization",
+      "ins": [
+        "526",
+        "encoding_blocks.3.tdf.4.weight",
+        "encoding_blocks.3.tdf.4.bias",
+        "encoding_blocks.3.tdf.4.running_mean",
+        "encoding_blocks.3.tdf.4.running_var"
+      ],
+      "outs": [
+        "527"
+      ],
+      "attrs": {
+        "epsilon": null,
+        "momentum": null
+      }
+    },
+    {
+      "op": "Relu",
+      "ins": [
+        "527"
+      ],
+      "outs": [
+        "528"
+      ],
+      "attrs": {}
+    },
+    {
+      "op": "Add",
+      "ins": [
+        "520",
+        "528"
+      ],
+      "outs": [
+        "529"
+      ],
+      "attrs": {}
+    },
+    {
+      "op": "Conv",
+      "ins": [
+        "529",
+        "733",
+        "734"
+      ],
+      "outs": [
+        "732"
+      ],
+      "attrs": {
+        "dilations": [
+          1,
+          1
+        ],
+        "group": 1,
+        "kernel_shape": [
+          2,
+          2
+        ],
+        "pads": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "strides": [
+          2,
+          2
+        ]
+      }
+    },
+    {
+      "op": "Relu",
+      "ins": [
+        "732"
+      ],
+      "outs": [
+        "532"
+      ],
+      "attrs": {}
+    },
+    {
+      "op": "Conv",
+      "ins": [
+        "532",
+        "736",
+        "737"
+      ],
+      "outs": [
+        "735"
+      ],
+      "attrs": {
+        "dilations": [
+          1,
+          1
+        ],
+        "group": 1,
+        "kernel_shape": [
+          3,
+          3
+        ],
+        "pads": [
+          1,
+          1,
+          1,
+          1
+        ],
+        "strides": [
+          1,
+          1
+        ]
+      }
+    },
+    {
+      "op": "Relu",
+      "ins": [
+        "735"
+      ],
+      "outs": [
+        "535"
+      ],
+      "attrs": {}
+    },
+    {
+      "op": "Conv",
+      "ins": [
+        "535",
+        "739",
+        "740"
+      ],
+      "outs": [
+        "738"
+      ],
+      "attrs": {
+        "dilations": [
+          1,
+          1
+        ],
+        "group": 1,
+        "kernel_shape": [
+          3,
+          3
+        ],
+        "pads": [
+          1,
+          1,
+          1,
+          1
+        ],
+        "strides": [
+          1,
+          1
+        ]
+      }
+    },
+    {
+      "op": "Relu",
+      "ins": [
+        "738"
+      ],
+      "outs": [
+        "538"
+      ],
+      "attrs": {}
+    },
+    {
+      "op": "Conv",
+      "ins": [
+        "538",
+        "742",
+        "743"
+      ],
+      "outs": [
+        "741"
+      ],
+      "attrs": {
+        "dilations": [
+          1,
+          1
+        ],
+        "group": 1,
+        "kernel_shape": [
+          3,
+          3
+        ],
+        "pads": [
+          1,
+          1,
+          1,
+          1
+        ],
+        "strides": [
+          1,
+          1
+        ]
+      }
+    },
+    {
+      "op": "Relu",
+      "ins": [
+        "741"
+      ],
+      "outs": [
+        "541"
+      ],
+      "attrs": {}
+    },
+    {
+      "op": "MatMul",
+      "ins": [
+        "541",
+        "809"
+      ],
+      "outs": [
+        "543"
+      ],
+      "attrs": {}
+    },
+    {
+      "op": "BatchNormalization",
+      "ins": [
+        "543",
+        "encoding_blocks.4.tdf.1.weight",
+        "encoding_blocks.4.tdf.1.bias",
+        "encoding_blocks.4.tdf.1.running_mean",
+        "encoding_blocks.4.tdf.1.running_var"
+      ],
+      "outs": [
+        "544"
+      ],
+      "attrs": {
+        "epsilon": null,
+        "momentum": null
+      }
+    },
+    {
+      "op": "Relu",
+      "ins": [
+        "544"
+      ],
+      "outs": [
+        "545"
+      ],
+      "attrs": {}
+    },
+    {
+      "op": "MatMul",
+      "ins": [
+        "545",
+        "810"
+      ],
+      "outs": [
+        "547"
+      ],
+      "attrs": {}
+    },
+    {
+      "op": "BatchNormalization",
+      "ins": [
+        "547",
+        "encoding_blocks.4.tdf.4.weight",
+        "encoding_blocks.4.tdf.4.bias",
+        "encoding_blocks.4.tdf.4.running_mean",
+        "encoding_blocks.4.tdf.4.running_var"
+      ],
+      "outs": [
+        "548"
+      ],
+      "attrs": {
+        "epsilon": null,
+        "momentum": null
+      }
+    },
+    {
+      "op": "Relu",
+      "ins": [
+        "548"
+      ],
+      "outs": [
+        "549"
+      ],
+      "attrs": {}
+    },
+    {
+      "op": "Add",
+      "ins": [
+        "541",
+        "549"
+      ],
+      "outs": [
+        "550"
+      ],
+      "attrs": {}
+    },
+    {
+      "op": "Conv",
+      "ins": [
+        "550",
+        "745",
+        "746"
+      ],
+      "outs": [
+        "744"
+      ],
+      "attrs": {
+        "dilations": [
+          1,
+          1
+        ],
+        "group": 1,
+        "kernel_shape": [
+          2,
+          2
+        ],
+        "pads": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "strides": [
+          2,
+          2
+        ]
+      }
+    },
+    {
+      "op": "Relu",
+      "ins": [
+        "744"
+      ],
+      "outs": [
+        "553"
+      ],
+      "attrs": {}
+    },
+    {
+      "op": "Conv",
+      "ins": [
+        "553",
+        "748",
+        "749"
+      ],
+      "outs": [
+        "747"
+      ],
+      "attrs": {
+        "dilations": [
+          1,
+          1
+        ],
+        "group": 1,
+        "kernel_shape": [
+          3,
+          3
+        ],
+        "pads": [
+          1,
+          1,
+          1,
+          1
+        ],
+        "strides": [
+          1,
+          1
+        ]
+      }
+    },
+    {
+      "op": "Relu",
+      "ins": [
+        "747"
+      ],
+      "outs": [
+        "556"
+      ],
+      "attrs": {}
+    },
+    {
+      "op": "Conv",
+      "ins": [
+        "556",
+        "751",
+        "752"
+      ],
+      "outs": [
+        "750"
+      ],
+      "attrs": {
+        "dilations": [
+          1,
+          1
+        ],
+        "group": 1,
+        "kernel_shape": [
+          3,
+          3
+        ],
+        "pads": [
+          1,
+          1,
+          1,
+          1
+        ],
+        "strides": [
+          1,
+          1
+        ]
+      }
+    },
+    {
+      "op": "Relu",
+      "ins": [
+        "750"
+      ],
+      "outs": [
+        "559"
+      ],
+      "attrs": {}
+    },
+    {
+      "op": "Conv",
+      "ins": [
+        "559",
+        "754",
+        "755"
+      ],
+      "outs": [
+        "753"
+      ],
+      "attrs": {
+        "dilations": [
+          1,
+          1
+        ],
+        "group": 1,
+        "kernel_shape": [
+          3,
+          3
+        ],
+        "pads": [
+          1,
+          1,
+          1,
+          1
+        ],
+        "strides": [
+          1,
+          1
+        ]
+      }
+    },
+    {
+      "op": "Relu",
+      "ins": [
+        "753"
+      ],
+      "outs": [
+        "562"
+      ],
+      "attrs": {}
+    },
+    {
+      "op": "MatMul",
+      "ins": [
+        "562",
+        "811"
+      ],
+      "outs": [
+        "564"
+      ],
+      "attrs": {}
+    },
+    {
+      "op": "BatchNormalization",
+      "ins": [
+        "564",
+        "bottleneck_block.tdf.1.weight",
+        "bottleneck_block.tdf.1.bias",
+        "bottleneck_block.tdf.1.running_mean",
+        "bottleneck_block.tdf.1.running_var"
+      ],
+      "outs": [
+        "565"
+      ],
+      "attrs": {
+        "epsilon": null,
+        "momentum": null
+      }
+    },
+    {
+      "op": "Relu",
+      "ins": [
+        "565"
+      ],
+      "outs": [
+        "566"
+      ],
+      "attrs": {}
+    },
+    {
+      "op": "MatMul",
+      "ins": [
+        "566",
+        "812"
+      ],
+      "outs": [
+        "568"
+      ],
+      "attrs": {}
+    },
+    {
+      "op": "BatchNormalization",
+      "ins": [
+        "568",
+        "bottleneck_block.tdf.4.weight",
+        "bottleneck_block.tdf.4.bias",
+        "bottleneck_block.tdf.4.running_mean",
+        "bottleneck_block.tdf.4.running_var"
+      ],
+      "outs": [
+        "569"
+      ],
+      "attrs": {
+        "epsilon": null,
+        "momentum": null
+      }
+    },
+    {
+      "op": "Relu",
+      "ins": [
+        "569"
+      ],
+      "outs": [
+        "570"
+      ],
+      "attrs": {}
+    },
+    {
+      "op": "Add",
+      "ins": [
+        "562",
+        "570"
+      ],
+      "outs": [
+        "571"
+      ],
+      "attrs": {}
+    },
+    {
+      "op": "ConvTranspose",
+      "ins": [
+        "571",
+        "us.0.0.weight",
+        "us.0.0.bias"
+      ],
+      "outs": [
+        "572"
+      ],
+      "attrs": {
+        "dilations": [
+          1,
+          1
+        ],
+        "group": 1,
+        "kernel_shape": [
+          2,
+          2
+        ],
+        "pads": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "strides": [
+          2,
+          2
+        ]
+      }
+    },
+    {
+      "op": "BatchNormalization",
+      "ins": [
+        "572",
+        "us.0.1.weight",
+        "us.0.1.bias",
+        "us.0.1.running_mean",
+        "us.0.1.running_var"
+      ],
+      "outs": [
+        "573"
+      ],
+      "attrs": {
+        "epsilon": null,
+        "momentum": null
+      }
+    },
+    {
+      "op": "Relu",
+      "ins": [
+        "573"
+      ],
+      "outs": [
+        "574"
+      ],
+      "attrs": {}
+    },
+    {
+      "op": "Mul",
+      "ins": [
+        "574",
+        "550"
+      ],
+      "outs": [
+        "575"
+      ],
+      "attrs": {}
+    },
+    {
+      "op": "Conv",
+      "ins": [
+        "575",
+        "757",
+        "758"
+      ],
+      "outs": [
+        "756"
+      ],
+      "attrs": {
+        "dilations": [
+          1,
+          1
+        ],
+        "group": 1,
+        "kernel_shape": [
+          3,
+          3
+        ],
+        "pads": [
+          1,
+          1,
+          1,
+          1
+        ],
+        "strides": [
+          1,
+          1
+        ]
+      }
+    },
+    {
+      "op": "Relu",
+      "ins": [
+        "756"
+      ],
+      "outs": [
+        "578"
+      ],
+      "attrs": {}
+    },
+    {
+      "op": "Conv",
+      "ins": [
+        "578",
+        "760",
+        "761"
+      ],
+      "outs": [
+        "759"
+      ],
+      "attrs": {
+        "dilations": [
+          1,
+          1
+        ],
+        "group": 1,
+        "kernel_shape": [
+          3,
+          3
+        ],
+        "pads": [
+          1,
+          1,
+          1,
+          1
+        ],
+        "strides": [
+          1,
+          1
+        ]
+      }
+    },
+    {
+      "op": "Relu",
+      "ins": [
+        "759"
+      ],
+      "outs": [
+        "581"
+      ],
+      "attrs": {}
+    },
+    {
+      "op": "Conv",
+      "ins": [
+        "581",
+        "763",
+        "764"
+      ],
+      "outs": [
+        "762"
+      ],
+      "attrs": {
+        "dilations": [
+          1,
+          1
+        ],
+        "group": 1,
+        "kernel_shape": [
+          3,
+          3
+        ],
+        "pads": [
+          1,
+          1,
+          1,
+          1
+        ],
+        "strides": [
+          1,
+          1
+        ]
+      }
+    },
+    {
+      "op": "Relu",
+      "ins": [
+        "762"
+      ],
+      "outs": [
+        "584"
+      ],
+      "attrs": {}
+    },
+    {
+      "op": "MatMul",
+      "ins": [
+        "584",
+        "813"
+      ],
+      "outs": [
+        "586"
+      ],
+      "attrs": {}
+    },
+    {
+      "op": "BatchNormalization",
+      "ins": [
+        "586",
+        "decoding_blocks.0.tdf.1.weight",
+        "decoding_blocks.0.tdf.1.bias",
+        "decoding_blocks.0.tdf.1.running_mean",
+        "decoding_blocks.0.tdf.1.running_var"
+      ],
+      "outs": [
+        "587"
+      ],
+      "attrs": {
+        "epsilon": null,
+        "momentum": null
+      }
+    },
+    {
+      "op": "Relu",
+      "ins": [
+        "587"
+      ],
+      "outs": [
+        "588"
+      ],
+      "attrs": {}
+    },
+    {
+      "op": "MatMul",
+      "ins": [
+        "588",
+        "814"
+      ],
+      "outs": [
+        "590"
+      ],
+      "attrs": {}
+    },
+    {
+      "op": "BatchNormalization",
+      "ins": [
+        "590",
+        "decoding_blocks.0.tdf.4.weight",
+        "decoding_blocks.0.tdf.4.bias",
+        "decoding_blocks.0.tdf.4.running_mean",
+        "decoding_blocks.0.tdf.4.running_var"
+      ],
+      "outs": [
+        "591"
+      ],
+      "attrs": {
+        "epsilon": null,
+        "momentum": null
+      }
+    },
+    {
+      "op": "Relu",
+      "ins": [
+        "591"
+      ],
+      "outs": [
+        "592"
+      ],
+      "attrs": {}
+    },
+    {
+      "op": "Add",
+      "ins": [
+        "584",
+        "592"
+      ],
+      "outs": [
+        "593"
+      ],
+      "attrs": {}
+    },
+    {
+      "op": "ConvTranspose",
+      "ins": [
+        "593",
+        "us.1.0.weight",
+        "us.1.0.bias"
+      ],
+      "outs": [
+        "594"
+      ],
+      "attrs": {
+        "dilations": [
+          1,
+          1
+        ],
+        "group": 1,
+        "kernel_shape": [
+          2,
+          2
+        ],
+        "pads": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "strides": [
+          2,
+          2
+        ]
+      }
+    },
+    {
+      "op": "BatchNormalization",
+      "ins": [
+        "594",
+        "us.1.1.weight",
+        "us.1.1.bias",
+        "us.1.1.running_mean",
+        "us.1.1.running_var"
+      ],
+      "outs": [
+        "595"
+      ],
+      "attrs": {
+        "epsilon": null,
+        "momentum": null
+      }
+    },
+    {
+      "op": "Relu",
+      "ins": [
+        "595"
+      ],
+      "outs": [
+        "596"
+      ],
+      "attrs": {}
+    },
+    {
+      "op": "Mul",
+      "ins": [
+        "596",
+        "529"
+      ],
+      "outs": [
+        "597"
+      ],
+      "attrs": {}
+    },
+    {
+      "op": "Conv",
+      "ins": [
+        "597",
+        "766",
+        "767"
+      ],
+      "outs": [
+        "765"
+      ],
+      "attrs": {
+        "dilations": [
+          1,
+          1
+        ],
+        "group": 1,
+        "kernel_shape": [
+          3,
+          3
+        ],
+        "pads": [
+          1,
+          1,
+          1,
+          1
+        ],
+        "strides": [
+          1,
+          1
+        ]
+      }
+    },
+    {
+      "op": "Relu",
+      "ins": [
+        "765"
+      ],
+      "outs": [
+        "600"
+      ],
+      "attrs": {}
+    },
+    {
+      "op": "Conv",
+      "ins": [
+        "600",
+        "769",
+        "770"
+      ],
+      "outs": [
+        "768"
+      ],
+      "attrs": {
+        "dilations": [
+          1,
+          1
+        ],
+        "group": 1,
+        "kernel_shape": [
+          3,
+          3
+        ],
+        "pads": [
+          1,
+          1,
+          1,
+          1
+        ],
+        "strides": [
+          1,
+          1
+        ]
+      }
+    },
+    {
+      "op": "Relu",
+      "ins": [
+        "768"
+      ],
+      "outs": [
+        "603"
+      ],
+      "attrs": {}
+    },
+    {
+      "op": "Conv",
+      "ins": [
+        "603",
+        "772",
+        "773"
+      ],
+      "outs": [
+        "771"
+      ],
+      "attrs": {
+        "dilations": [
+          1,
+          1
+        ],
+        "group": 1,
+        "kernel_shape": [
+          3,
+          3
+        ],
+        "pads": [
+          1,
+          1,
+          1,
+          1
+        ],
+        "strides": [
+          1,
+          1
+        ]
+      }
+    },
+    {
+      "op": "Relu",
+      "ins": [
+        "771"
+      ],
+      "outs": [
+        "606"
+      ],
+      "attrs": {}
+    },
+    {
+      "op": "MatMul",
+      "ins": [
+        "606",
+        "815"
+      ],
+      "outs": [
+        "608"
+      ],
+      "attrs": {}
+    },
+    {
+      "op": "BatchNormalization",
+      "ins": [
+        "608",
+        "decoding_blocks.1.tdf.1.weight",
+        "decoding_blocks.1.tdf.1.bias",
+        "decoding_blocks.1.tdf.1.running_mean",
+        "decoding_blocks.1.tdf.1.running_var"
+      ],
+      "outs": [
+        "609"
+      ],
+      "attrs": {
+        "epsilon": null,
+        "momentum": null
+      }
+    },
+    {
+      "op": "Relu",
+      "ins": [
+        "609"
+      ],
+      "outs": [
+        "610"
+      ],
+      "attrs": {}
+    },
+    {
+      "op": "MatMul",
+      "ins": [
+        "610",
+        "816"
+      ],
+      "outs": [
+        "612"
+      ],
+      "attrs": {}
+    },
+    {
+      "op": "BatchNormalization",
+      "ins": [
+        "612",
+        "decoding_blocks.1.tdf.4.weight",
+        "decoding_blocks.1.tdf.4.bias",
+        "decoding_blocks.1.tdf.4.running_mean",
+        "decoding_blocks.1.tdf.4.running_var"
+      ],
+      "outs": [
+        "613"
+      ],
+      "attrs": {
+        "epsilon": null,
+        "momentum": null
+      }
+    },
+    {
+      "op": "Relu",
+      "ins": [
+        "613"
+      ],
+      "outs": [
+        "614"
+      ],
+      "attrs": {}
+    },
+    {
+      "op": "Add",
+      "ins": [
+        "606",
+        "614"
+      ],
+      "outs": [
+        "615"
+      ],
+      "attrs": {}
+    },
+    {
+      "op": "ConvTranspose",
+      "ins": [
+        "615",
+        "us.2.0.weight",
+        "us.2.0.bias"
+      ],
+      "outs": [
+        "616"
+      ],
+      "attrs": {
+        "dilations": [
+          1,
+          1
+        ],
+        "group": 1,
+        "kernel_shape": [
+          2,
+          2
+        ],
+        "pads": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "strides": [
+          2,
+          2
+        ]
+      }
+    },
+    {
+      "op": "BatchNormalization",
+      "ins": [
+        "616",
+        "us.2.1.weight",
+        "us.2.1.bias",
+        "us.2.1.running_mean",
+        "us.2.1.running_var"
+      ],
+      "outs": [
+        "617"
+      ],
+      "attrs": {
+        "epsilon": null,
+        "momentum": null
+      }
+    },
+    {
+      "op": "Relu",
+      "ins": [
+        "617"
+      ],
+      "outs": [
+        "618"
+      ],
+      "attrs": {}
+    },
+    {
+      "op": "Mul",
+      "ins": [
+        "618",
+        "508"
+      ],
+      "outs": [
+        "619"
+      ],
+      "attrs": {}
+    },
+    {
+      "op": "Conv",
+      "ins": [
+        "619",
+        "775",
+        "776"
+      ],
+      "outs": [
+        "774"
+      ],
+      "attrs": {
+        "dilations": [
+          1,
+          1
+        ],
+        "group": 1,
+        "kernel_shape": [
+          3,
+          3
+        ],
+        "pads": [
+          1,
+          1,
+          1,
+          1
+        ],
+        "strides": [
+          1,
+          1
+        ]
+      }
+    },
+    {
+      "op": "Relu",
+      "ins": [
+        "774"
+      ],
+      "outs": [
+        "622"
+      ],
+      "attrs": {}
+    },
+    {
+      "op": "Conv",
+      "ins": [
+        "622",
+        "778",
+        "779"
+      ],
+      "outs": [
+        "777"
+      ],
+      "attrs": {
+        "dilations": [
+          1,
+          1
+        ],
+        "group": 1,
+        "kernel_shape": [
+          3,
+          3
+        ],
+        "pads": [
+          1,
+          1,
+          1,
+          1
+        ],
+        "strides": [
+          1,
+          1
+        ]
+      }
+    },
+    {
+      "op": "Relu",
+      "ins": [
+        "777"
+      ],
+      "outs": [
+        "625"
+      ],
+      "attrs": {}
+    },
+    {
+      "op": "Conv",
+      "ins": [
+        "625",
+        "781",
+        "782"
+      ],
+      "outs": [
+        "780"
+      ],
+      "attrs": {
+        "dilations": [
+          1,
+          1
+        ],
+        "group": 1,
+        "kernel_shape": [
+          3,
+          3
+        ],
+        "pads": [
+          1,
+          1,
+          1,
+          1
+        ],
+        "strides": [
+          1,
+          1
+        ]
+      }
+    },
+    {
+      "op": "Relu",
+      "ins": [
+        "780"
+      ],
+      "outs": [
+        "628"
+      ],
+      "attrs": {}
+    },
+    {
+      "op": "MatMul",
+      "ins": [
+        "628",
+        "817"
+      ],
+      "outs": [
+        "630"
+      ],
+      "attrs": {}
+    },
+    {
+      "op": "BatchNormalization",
+      "ins": [
+        "630",
+        "decoding_blocks.2.tdf.1.weight",
+        "decoding_blocks.2.tdf.1.bias",
+        "decoding_blocks.2.tdf.1.running_mean",
+        "decoding_blocks.2.tdf.1.running_var"
+      ],
+      "outs": [
+        "631"
+      ],
+      "attrs": {
+        "epsilon": null,
+        "momentum": null
+      }
+    },
+    {
+      "op": "Relu",
+      "ins": [
+        "631"
+      ],
+      "outs": [
+        "632"
+      ],
+      "attrs": {}
+    },
+    {
+      "op": "MatMul",
+      "ins": [
+        "632",
+        "818"
+      ],
+      "outs": [
+        "634"
+      ],
+      "attrs": {}
+    },
+    {
+      "op": "BatchNormalization",
+      "ins": [
+        "634",
+        "decoding_blocks.2.tdf.4.weight",
+        "decoding_blocks.2.tdf.4.bias",
+        "decoding_blocks.2.tdf.4.running_mean",
+        "decoding_blocks.2.tdf.4.running_var"
+      ],
+      "outs": [
+        "635"
+      ],
+      "attrs": {
+        "epsilon": null,
+        "momentum": null
+      }
+    },
+    {
+      "op": "Relu",
+      "ins": [
+        "635"
+      ],
+      "outs": [
+        "636"
+      ],
+      "attrs": {}
+    },
+    {
+      "op": "Add",
+      "ins": [
+        "628",
+        "636"
+      ],
+      "outs": [
+        "637"
+      ],
+      "attrs": {}
+    },
+    {
+      "op": "ConvTranspose",
+      "ins": [
+        "637",
+        "us.3.0.weight",
+        "us.3.0.bias"
+      ],
+      "outs": [
+        "638"
+      ],
+      "attrs": {
+        "dilations": [
+          1,
+          1
+        ],
+        "group": 1,
+        "kernel_shape": [
+          2,
+          2
+        ],
+        "pads": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "strides": [
+          2,
+          2
+        ]
+      }
+    },
+    {
+      "op": "BatchNormalization",
+      "ins": [
+        "638",
+        "us.3.1.weight",
+        "us.3.1.bias",
+        "us.3.1.running_mean",
+        "us.3.1.running_var"
+      ],
+      "outs": [
+        "639"
+      ],
+      "attrs": {
+        "epsilon": null,
+        "momentum": null
+      }
+    },
+    {
+      "op": "Relu",
+      "ins": [
+        "639"
+      ],
+      "outs": [
+        "640"
+      ],
+      "attrs": {}
+    },
+    {
+      "op": "Mul",
+      "ins": [
+        "640",
+        "487"
+      ],
+      "outs": [
+        "641"
+      ],
+      "attrs": {}
+    },
+    {
+      "op": "Conv",
+      "ins": [
+        "641",
+        "784",
+        "785"
+      ],
+      "outs": [
+        "783"
+      ],
+      "attrs": {
+        "dilations": [
+          1,
+          1
+        ],
+        "group": 1,
+        "kernel_shape": [
+          3,
+          3
+        ],
+        "pads": [
+          1,
+          1,
+          1,
+          1
+        ],
+        "strides": [
+          1,
+          1
+        ]
+      }
+    },
+    {
+      "op": "Relu",
+      "ins": [
+        "783"
+      ],
+      "outs": [
+        "644"
+      ],
+      "attrs": {}
+    },
+    {
+      "op": "Conv",
+      "ins": [
+        "644",
+        "787",
+        "788"
+      ],
+      "outs": [
+        "786"
+      ],
+      "attrs": {
+        "dilations": [
+          1,
+          1
+        ],
+        "group": 1,
+        "kernel_shape": [
+          3,
+          3
+        ],
+        "pads": [
+          1,
+          1,
+          1,
+          1
+        ],
+        "strides": [
+          1,
+          1
+        ]
+      }
+    },
+    {
+      "op": "Relu",
+      "ins": [
+        "786"
+      ],
+      "outs": [
+        "647"
+      ],
+      "attrs": {}
+    },
+    {
+      "op": "Conv",
+      "ins": [
+        "647",
+        "790",
+        "791"
+      ],
+      "outs": [
+        "789"
+      ],
+      "attrs": {
+        "dilations": [
+          1,
+          1
+        ],
+        "group": 1,
+        "kernel_shape": [
+          3,
+          3
+        ],
+        "pads": [
+          1,
+          1,
+          1,
+          1
+        ],
+        "strides": [
+          1,
+          1
+        ]
+      }
+    },
+    {
+      "op": "Relu",
+      "ins": [
+        "789"
+      ],
+      "outs": [
+        "650"
+      ],
+      "attrs": {}
+    },
+    {
+      "op": "MatMul",
+      "ins": [
+        "650",
+        "819"
+      ],
+      "outs": [
+        "652"
+      ],
+      "attrs": {}
+    },
+    {
+      "op": "BatchNormalization",
+      "ins": [
+        "652",
+        "decoding_blocks.3.tdf.1.weight",
+        "decoding_blocks.3.tdf.1.bias",
+        "decoding_blocks.3.tdf.1.running_mean",
+        "decoding_blocks.3.tdf.1.running_var"
+      ],
+      "outs": [
+        "653"
+      ],
+      "attrs": {
+        "epsilon": null,
+        "momentum": null
+      }
+    },
+    {
+      "op": "Relu",
+      "ins": [
+        "653"
+      ],
+      "outs": [
+        "654"
+      ],
+      "attrs": {}
+    },
+    {
+      "op": "MatMul",
+      "ins": [
+        "654",
+        "820"
+      ],
+      "outs": [
+        "656"
+      ],
+      "attrs": {}
+    },
+    {
+      "op": "BatchNormalization",
+      "ins": [
+        "656",
+        "decoding_blocks.3.tdf.4.weight",
+        "decoding_blocks.3.tdf.4.bias",
+        "decoding_blocks.3.tdf.4.running_mean",
+        "decoding_blocks.3.tdf.4.running_var"
+      ],
+      "outs": [
+        "657"
+      ],
+      "attrs": {
+        "epsilon": null,
+        "momentum": null
+      }
+    },
+    {
+      "op": "Relu",
+      "ins": [
+        "657"
+      ],
+      "outs": [
+        "658"
+      ],
+      "attrs": {}
+    },
+    {
+      "op": "Add",
+      "ins": [
+        "650",
+        "658"
+      ],
+      "outs": [
+        "659"
+      ],
+      "attrs": {}
+    },
+    {
+      "op": "ConvTranspose",
+      "ins": [
+        "659",
+        "us.4.0.weight",
+        "us.4.0.bias"
+      ],
+      "outs": [
+        "660"
+      ],
+      "attrs": {
+        "dilations": [
+          1,
+          1
+        ],
+        "group": 1,
+        "kernel_shape": [
+          2,
+          2
+        ],
+        "pads": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "strides": [
+          2,
+          2
+        ]
+      }
+    },
+    {
+      "op": "BatchNormalization",
+      "ins": [
+        "660",
+        "us.4.1.weight",
+        "us.4.1.bias",
+        "us.4.1.running_mean",
+        "us.4.1.running_var"
+      ],
+      "outs": [
+        "661"
+      ],
+      "attrs": {
+        "epsilon": null,
+        "momentum": null
+      }
+    },
+    {
+      "op": "Relu",
+      "ins": [
+        "661"
+      ],
+      "outs": [
+        "662"
+      ],
+      "attrs": {}
+    },
+    {
+      "op": "Mul",
+      "ins": [
+        "662",
+        "466"
+      ],
+      "outs": [
+        "663"
+      ],
+      "attrs": {}
+    },
+    {
+      "op": "Conv",
+      "ins": [
+        "663",
+        "793",
+        "794"
+      ],
+      "outs": [
+        "792"
+      ],
+      "attrs": {
+        "dilations": [
+          1,
+          1
+        ],
+        "group": 1,
+        "kernel_shape": [
+          3,
+          3
+        ],
+        "pads": [
+          1,
+          1,
+          1,
+          1
+        ],
+        "strides": [
+          1,
+          1
+        ]
+      }
+    },
+    {
+      "op": "Relu",
+      "ins": [
+        "792"
+      ],
+      "outs": [
+        "666"
+      ],
+      "attrs": {}
+    },
+    {
+      "op": "Conv",
+      "ins": [
+        "666",
+        "796",
+        "797"
+      ],
+      "outs": [
+        "795"
+      ],
+      "attrs": {
+        "dilations": [
+          1,
+          1
+        ],
+        "group": 1,
+        "kernel_shape": [
+          3,
+          3
+        ],
+        "pads": [
+          1,
+          1,
+          1,
+          1
+        ],
+        "strides": [
+          1,
+          1
+        ]
+      }
+    },
+    {
+      "op": "Relu",
+      "ins": [
+        "795"
+      ],
+      "outs": [
+        "669"
+      ],
+      "attrs": {}
+    },
+    {
+      "op": "Conv",
+      "ins": [
+        "669",
+        "799",
+        "800"
+      ],
+      "outs": [
+        "798"
+      ],
+      "attrs": {
+        "dilations": [
+          1,
+          1
+        ],
+        "group": 1,
+        "kernel_shape": [
+          3,
+          3
+        ],
+        "pads": [
+          1,
+          1,
+          1,
+          1
+        ],
+        "strides": [
+          1,
+          1
+        ]
+      }
+    },
+    {
+      "op": "Relu",
+      "ins": [
+        "798"
+      ],
+      "outs": [
+        "672"
+      ],
+      "attrs": {}
+    },
+    {
+      "op": "MatMul",
+      "ins": [
+        "672",
+        "821"
+      ],
+      "outs": [
+        "674"
+      ],
+      "attrs": {}
+    },
+    {
+      "op": "BatchNormalization",
+      "ins": [
+        "674",
+        "decoding_blocks.4.tdf.1.weight",
+        "decoding_blocks.4.tdf.1.bias",
+        "decoding_blocks.4.tdf.1.running_mean",
+        "decoding_blocks.4.tdf.1.running_var"
+      ],
+      "outs": [
+        "675"
+      ],
+      "attrs": {
+        "epsilon": null,
+        "momentum": null
+      }
+    },
+    {
+      "op": "Relu",
+      "ins": [
+        "675"
+      ],
+      "outs": [
+        "676"
+      ],
+      "attrs": {}
+    },
+    {
+      "op": "MatMul",
+      "ins": [
+        "676",
+        "822"
+      ],
+      "outs": [
+        "678"
+      ],
+      "attrs": {}
+    },
+    {
+      "op": "BatchNormalization",
+      "ins": [
+        "678",
+        "decoding_blocks.4.tdf.4.weight",
+        "decoding_blocks.4.tdf.4.bias",
+        "decoding_blocks.4.tdf.4.running_mean",
+        "decoding_blocks.4.tdf.4.running_var"
+      ],
+      "outs": [
+        "679"
+      ],
+      "attrs": {
+        "epsilon": null,
+        "momentum": null
+      }
+    },
+    {
+      "op": "Relu",
+      "ins": [
+        "679"
+      ],
+      "outs": [
+        "680"
+      ],
+      "attrs": {}
+    },
+    {
+      "op": "Add",
+      "ins": [
+        "672",
+        "680"
+      ],
+      "outs": [
+        "681"
+      ],
+      "attrs": {}
+    },
+    {
+      "op": "Transpose",
+      "ins": [
+        "681"
+      ],
+      "outs": [
+        "682"
+      ],
+      "attrs": {
+        "perm": [
+          0,
+          1,
+          3,
+          2
+        ]
+      }
+    },
+    {
+      "op": "Conv",
+      "ins": [
+        "682",
+        "final_conv.0.weight",
+        "final_conv.0.bias"
+      ],
+      "outs": [
+        "output"
+      ],
+      "attrs": {
+        "dilations": [
+          1,
+          1
+        ],
+        "group": 1,
+        "kernel_shape": [
+          1,
+          1
+        ],
+        "pads": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "strides": [
+          1,
+          1
+        ]
+      }
+    }
+  ],
+  "shapes": {
+    "input": [
+      1,
+      4,
+      3072,
+      256
+    ],
+    "encoding_blocks.0.tdf.1.weight": [
+      48
+    ],
+    "encoding_blocks.0.tdf.1.bias": [
+      48
+    ],
+    "encoding_blocks.0.tdf.1.running_mean": [
+      48
+    ],
+    "encoding_blocks.0.tdf.1.running_var": [
+      48
+    ],
+    "encoding_blocks.0.tdf.4.weight": [
+      48
+    ],
+    "encoding_blocks.0.tdf.4.bias": [
+      48
+    ],
+    "encoding_blocks.0.tdf.4.running_mean": [
+      48
+    ],
+    "encoding_blocks.0.tdf.4.running_var": [
+      48
+    ],
+    "encoding_blocks.1.tdf.1.weight": [
+      96
+    ],
+    "encoding_blocks.1.tdf.1.bias": [
+      96
+    ],
+    "encoding_blocks.1.tdf.1.running_mean": [
+      96
+    ],
+    "encoding_blocks.1.tdf.1.running_var": [
+      96
+    ],
+    "encoding_blocks.1.tdf.4.weight": [
+      96
+    ],
+    "encoding_blocks.1.tdf.4.bias": [
+      96
+    ],
+    "encoding_blocks.1.tdf.4.running_mean": [
+      96
+    ],
+    "encoding_blocks.1.tdf.4.running_var": [
+      96
+    ],
+    "encoding_blocks.2.tdf.1.weight": [
+      144
+    ],
+    "encoding_blocks.2.tdf.1.bias": [
+      144
+    ],
+    "encoding_blocks.2.tdf.1.running_mean": [
+      144
+    ],
+    "encoding_blocks.2.tdf.1.running_var": [
+      144
+    ],
+    "encoding_blocks.2.tdf.4.weight": [
+      144
+    ],
+    "encoding_blocks.2.tdf.4.bias": [
+      144
+    ],
+    "encoding_blocks.2.tdf.4.running_mean": [
+      144
+    ],
+    "encoding_blocks.2.tdf.4.running_var": [
+      144
+    ],
+    "encoding_blocks.3.tdf.1.weight": [
+      192
+    ],
+    "encoding_blocks.3.tdf.1.bias": [
+      192
+    ],
+    "encoding_blocks.3.tdf.1.running_mean": [
+      192
+    ],
+    "encoding_blocks.3.tdf.1.running_var": [
+      192
+    ],
+    "encoding_blocks.3.tdf.4.weight": [
+      192
+    ],
+    "encoding_blocks.3.tdf.4.bias": [
+      192
+    ],
+    "encoding_blocks.3.tdf.4.running_mean": [
+      192
+    ],
+    "encoding_blocks.3.tdf.4.running_var": [
+      192
+    ],
+    "encoding_blocks.4.tdf.1.weight": [
+      240
+    ],
+    "encoding_blocks.4.tdf.1.bias": [
+      240
+    ],
+    "encoding_blocks.4.tdf.1.running_mean": [
+      240
+    ],
+    "encoding_blocks.4.tdf.1.running_var": [
+      240
+    ],
+    "encoding_blocks.4.tdf.4.weight": [
+      240
+    ],
+    "encoding_blocks.4.tdf.4.bias": [
+      240
+    ],
+    "encoding_blocks.4.tdf.4.running_mean": [
+      240
+    ],
+    "encoding_blocks.4.tdf.4.running_var": [
+      240
+    ],
+    "bottleneck_block.tdf.1.weight": [
+      288
+    ],
+    "bottleneck_block.tdf.1.bias": [
+      288
+    ],
+    "bottleneck_block.tdf.1.running_mean": [
+      288
+    ],
+    "bottleneck_block.tdf.1.running_var": [
+      288
+    ],
+    "bottleneck_block.tdf.4.weight": [
+      288
+    ],
+    "bottleneck_block.tdf.4.bias": [
+      288
+    ],
+    "bottleneck_block.tdf.4.running_mean": [
+      288
+    ],
+    "bottleneck_block.tdf.4.running_var": [
+      288
+    ],
+    "decoding_blocks.0.tdf.1.weight": [
+      240
+    ],
+    "decoding_blocks.0.tdf.1.bias": [
+      240
+    ],
+    "decoding_blocks.0.tdf.1.running_mean": [
+      240
+    ],
+    "decoding_blocks.0.tdf.1.running_var": [
+      240
+    ],
+    "decoding_blocks.0.tdf.4.weight": [
+      240
+    ],
+    "decoding_blocks.0.tdf.4.bias": [
+      240
+    ],
+    "decoding_blocks.0.tdf.4.running_mean": [
+      240
+    ],
+    "decoding_blocks.0.tdf.4.running_var": [
+      240
+    ],
+    "decoding_blocks.1.tdf.1.weight": [
+      192
+    ],
+    "decoding_blocks.1.tdf.1.bias": [
+      192
+    ],
+    "decoding_blocks.1.tdf.1.running_mean": [
+      192
+    ],
+    "decoding_blocks.1.tdf.1.running_var": [
+      192
+    ],
+    "decoding_blocks.1.tdf.4.weight": [
+      192
+    ],
+    "decoding_blocks.1.tdf.4.bias": [
+      192
+    ],
+    "decoding_blocks.1.tdf.4.running_mean": [
+      192
+    ],
+    "decoding_blocks.1.tdf.4.running_var": [
+      192
+    ],
+    "decoding_blocks.2.tdf.1.weight": [
+      144
+    ],
+    "decoding_blocks.2.tdf.1.bias": [
+      144
+    ],
+    "decoding_blocks.2.tdf.1.running_mean": [
+      144
+    ],
+    "decoding_blocks.2.tdf.1.running_var": [
+      144
+    ],
+    "decoding_blocks.2.tdf.4.weight": [
+      144
+    ],
+    "decoding_blocks.2.tdf.4.bias": [
+      144
+    ],
+    "decoding_blocks.2.tdf.4.running_mean": [
+      144
+    ],
+    "decoding_blocks.2.tdf.4.running_var": [
+      144
+    ],
+    "decoding_blocks.3.tdf.1.weight": [
+      96
+    ],
+    "decoding_blocks.3.tdf.1.bias": [
+      96
+    ],
+    "decoding_blocks.3.tdf.1.running_mean": [
+      96
+    ],
+    "decoding_blocks.3.tdf.1.running_var": [
+      96
+    ],
+    "decoding_blocks.3.tdf.4.weight": [
+      96
+    ],
+    "decoding_blocks.3.tdf.4.bias": [
+      96
+    ],
+    "decoding_blocks.3.tdf.4.running_mean": [
+      96
+    ],
+    "decoding_blocks.3.tdf.4.running_var": [
+      96
+    ],
+    "decoding_blocks.4.tdf.1.weight": [
+      48
+    ],
+    "decoding_blocks.4.tdf.1.bias": [
+      48
+    ],
+    "decoding_blocks.4.tdf.1.running_mean": [
+      48
+    ],
+    "decoding_blocks.4.tdf.1.running_var": [
+      48
+    ],
+    "decoding_blocks.4.tdf.4.weight": [
+      48
+    ],
+    "decoding_blocks.4.tdf.4.bias": [
+      48
+    ],
+    "decoding_blocks.4.tdf.4.running_mean": [
+      48
+    ],
+    "decoding_blocks.4.tdf.4.running_var": [
+      48
+    ],
+    "us.0.0.weight": [
+      288,
+      240,
+      2,
+      2
+    ],
+    "us.0.0.bias": [
+      240
+    ],
+    "us.0.1.weight": [
+      240
+    ],
+    "us.0.1.bias": [
+      240
+    ],
+    "us.0.1.running_mean": [
+      240
+    ],
+    "us.0.1.running_var": [
+      240
+    ],
+    "us.1.0.weight": [
+      240,
+      192,
+      2,
+      2
+    ],
+    "us.1.0.bias": [
+      192
+    ],
+    "us.1.1.weight": [
+      192
+    ],
+    "us.1.1.bias": [
+      192
+    ],
+    "us.1.1.running_mean": [
+      192
+    ],
+    "us.1.1.running_var": [
+      192
+    ],
+    "us.2.0.weight": [
+      192,
+      144,
+      2,
+      2
+    ],
+    "us.2.0.bias": [
+      144
+    ],
+    "us.2.1.weight": [
+      144
+    ],
+    "us.2.1.bias": [
+      144
+    ],
+    "us.2.1.running_mean": [
+      144
+    ],
+    "us.2.1.running_var": [
+      144
+    ],
+    "us.3.0.weight": [
+      144,
+      96,
+      2,
+      2
+    ],
+    "us.3.0.bias": [
+      96
+    ],
+    "us.3.1.weight": [
+      96
+    ],
+    "us.3.1.bias": [
+      96
+    ],
+    "us.3.1.running_mean": [
+      96
+    ],
+    "us.3.1.running_var": [
+      96
+    ],
+    "us.4.0.weight": [
+      96,
+      48,
+      2,
+      2
+    ],
+    "us.4.0.bias": [
+      48
+    ],
+    "us.4.1.weight": [
+      48
+    ],
+    "us.4.1.bias": [
+      48
+    ],
+    "us.4.1.running_mean": [
+      48
+    ],
+    "us.4.1.running_var": [
+      48
+    ],
+    "final_conv.0.weight": [
+      4,
+      48,
+      1,
+      1
+    ],
+    "final_conv.0.bias": [
+      4
+    ],
+    "685": [
+      48,
+      4,
+      1,
+      1
+    ],
+    "686": [
+      48
+    ],
+    "688": [
+      48,
+      48,
+      3,
+      3
+    ],
+    "689": [
+      48
+    ],
+    "691": [
+      48,
+      48,
+      3,
+      3
+    ],
+    "692": [
+      48
+    ],
+    "694": [
+      48,
+      48,
+      3,
+      3
+    ],
+    "695": [
+      48
+    ],
+    "697": [
+      96,
+      48,
+      2,
+      2
+    ],
+    "698": [
+      96
+    ],
+    "700": [
+      96,
+      96,
+      3,
+      3
+    ],
+    "701": [
+      96
+    ],
+    "703": [
+      96,
+      96,
+      3,
+      3
+    ],
+    "704": [
+      96
+    ],
+    "706": [
+      96,
+      96,
+      3,
+      3
+    ],
+    "707": [
+      96
+    ],
+    "709": [
+      144,
+      96,
+      2,
+      2
+    ],
+    "710": [
+      144
+    ],
+    "712": [
+      144,
+      144,
+      3,
+      3
+    ],
+    "713": [
+      144
+    ],
+    "715": [
+      144,
+      144,
+      3,
+      3
+    ],
+    "716": [
+      144
+    ],
+    "718": [
+      144,
+      144,
+      3,
+      3
+    ],
+    "719": [
+      144
+    ],
+    "721": [
+      192,
+      144,
+      2,
+      2
+    ],
+    "722": [
+      192
+    ],
+    "724": [
+      192,
+      192,
+      3,
+      3
+    ],
+    "725": [
+      192
+    ],
+    "727": [
+      192,
+      192,
+      3,
+      3
+    ],
+    "728": [
+      192
+    ],
+    "730": [
+      192,
+      192,
+      3,
+      3
+    ],
+    "731": [
+      192
+    ],
+    "733": [
+      240,
+      192,
+      2,
+      2
+    ],
+    "734": [
+      240
+    ],
+    "736": [
+      240,
+      240,
+      3,
+      3
+    ],
+    "737": [
+      240
+    ],
+    "739": [
+      240,
+      240,
+      3,
+      3
+    ],
+    "740": [
+      240
+    ],
+    "742": [
+      240,
+      240,
+      3,
+      3
+    ],
+    "743": [
+      240
+    ],
+    "745": [
+      288,
+      240,
+      2,
+      2
+    ],
+    "746": [
+      288
+    ],
+    "748": [
+      288,
+      288,
+      3,
+      3
+    ],
+    "749": [
+      288
+    ],
+    "751": [
+      288,
+      288,
+      3,
+      3
+    ],
+    "752": [
+      288
+    ],
+    "754": [
+      288,
+      288,
+      3,
+      3
+    ],
+    "755": [
+      288
+    ],
+    "757": [
+      240,
+      240,
+      3,
+      3
+    ],
+    "758": [
+      240
+    ],
+    "760": [
+      240,
+      240,
+      3,
+      3
+    ],
+    "761": [
+      240
+    ],
+    "763": [
+      240,
+      240,
+      3,
+      3
+    ],
+    "764": [
+      240
+    ],
+    "766": [
+      192,
+      192,
+      3,
+      3
+    ],
+    "767": [
+      192
+    ],
+    "769": [
+      192,
+      192,
+      3,
+      3
+    ],
+    "770": [
+      192
+    ],
+    "772": [
+      192,
+      192,
+      3,
+      3
+    ],
+    "773": [
+      192
+    ],
+    "775": [
+      144,
+      144,
+      3,
+      3
+    ],
+    "776": [
+      144
+    ],
+    "778": [
+      144,
+      144,
+      3,
+      3
+    ],
+    "779": [
+      144
+    ],
+    "781": [
+      144,
+      144,
+      3,
+      3
+    ],
+    "782": [
+      144
+    ],
+    "784": [
+      96,
+      96,
+      3,
+      3
+    ],
+    "785": [
+      96
+    ],
+    "787": [
+      96,
+      96,
+      3,
+      3
+    ],
+    "788": [
+      96
+    ],
+    "790": [
+      96,
+      96,
+      3,
+      3
+    ],
+    "791": [
+      96
+    ],
+    "793": [
+      48,
+      48,
+      3,
+      3
+    ],
+    "794": [
+      48
+    ],
+    "796": [
+      48,
+      48,
+      3,
+      3
+    ],
+    "797": [
+      48
+    ],
+    "799": [
+      48,
+      48,
+      3,
+      3
+    ],
+    "800": [
+      48
+    ],
+    "801": [
+      3072,
+      384
+    ],
+    "802": [
+      384,
+      3072
+    ],
+    "803": [
+      1536,
+      192
+    ],
+    "804": [
+      192,
+      1536
+    ],
+    "805": [
+      768,
+      96
+    ],
+    "806": [
+      96,
+      768
+    ],
+    "807": [
+      384,
+      48
+    ],
+    "808": [
+      48,
+      384
+    ],
+    "809": [
+      192,
+      24
+    ],
+    "810": [
+      24,
+      192
+    ],
+    "811": [
+      96,
+      12
+    ],
+    "812": [
+      12,
+      96
+    ],
+    "813": [
+      192,
+      24
+    ],
+    "814": [
+      24,
+      192
+    ],
+    "815": [
+      384,
+      48
+    ],
+    "816": [
+      48,
+      384
+    ],
+    "817": [
+      768,
+      96
+    ],
+    "818": [
+      96,
+      768
+    ],
+    "819": [
+      1536,
+      192
+    ],
+    "820": [
+      192,
+      1536
+    ],
+    "821": [
+      3072,
+      384
+    ],
+    "822": [
+      384,
+      3072
+    ],
+    "684": [
+      1,
+      48,
+      3072,
+      256
+    ],
+    "447": [
+      1,
+      48,
+      3072,
+      256
+    ],
+    "448": [
+      1,
+      48,
+      256,
+      3072
+    ],
+    "687": [
+      1,
+      48,
+      256,
+      3072
+    ],
+    "451": [
+      1,
+      48,
+      256,
+      3072
+    ],
+    "690": [
+      1,
+      48,
+      256,
+      3072
+    ],
+    "454": [
+      1,
+      48,
+      256,
+      3072
+    ],
+    "693": [
+      1,
+      48,
+      256,
+      3072
+    ],
+    "457": [
+      1,
+      48,
+      256,
+      3072
+    ],
+    "459": [
+      1,
+      48,
+      256,
+      384
+    ],
+    "460": [
+      1,
+      48,
+      256,
+      384
+    ],
+    "461": [
+      1,
+      48,
+      256,
+      384
+    ],
+    "463": [
+      1,
+      48,
+      256,
+      3072
+    ],
+    "464": [
+      1,
+      48,
+      256,
+      3072
+    ],
+    "465": [
+      1,
+      48,
+      256,
+      3072
+    ],
+    "466": [
+      1,
+      48,
+      256,
+      3072
+    ],
+    "696": [
+      1,
+      96,
+      128,
+      1536
+    ],
+    "469": [
+      1,
+      96,
+      128,
+      1536
+    ],
+    "699": [
+      1,
+      96,
+      128,
+      1536
+    ],
+    "472": [
+      1,
+      96,
+      128,
+      1536
+    ],
+    "702": [
+      1,
+      96,
+      128,
+      1536
+    ],
+    "475": [
+      1,
+      96,
+      128,
+      1536
+    ],
+    "705": [
+      1,
+      96,
+      128,
+      1536
+    ],
+    "478": [
+      1,
+      96,
+      128,
+      1536
+    ],
+    "480": [
+      1,
+      96,
+      128,
+      192
+    ],
+    "481": [
+      1,
+      96,
+      128,
+      192
+    ],
+    "482": [
+      1,
+      96,
+      128,
+      192
+    ],
+    "484": [
+      1,
+      96,
+      128,
+      1536
+    ],
+    "485": [
+      1,
+      96,
+      128,
+      1536
+    ],
+    "486": [
+      1,
+      96,
+      128,
+      1536
+    ],
+    "487": [
+      1,
+      96,
+      128,
+      1536
+    ],
+    "708": [
+      1,
+      144,
+      64,
+      768
+    ],
+    "490": [
+      1,
+      144,
+      64,
+      768
+    ],
+    "711": [
+      1,
+      144,
+      64,
+      768
+    ],
+    "493": [
+      1,
+      144,
+      64,
+      768
+    ],
+    "714": [
+      1,
+      144,
+      64,
+      768
+    ],
+    "496": [
+      1,
+      144,
+      64,
+      768
+    ],
+    "717": [
+      1,
+      144,
+      64,
+      768
+    ],
+    "499": [
+      1,
+      144,
+      64,
+      768
+    ],
+    "501": [
+      1,
+      144,
+      64,
+      96
+    ],
+    "502": [
+      1,
+      144,
+      64,
+      96
+    ],
+    "503": [
+      1,
+      144,
+      64,
+      96
+    ],
+    "505": [
+      1,
+      144,
+      64,
+      768
+    ],
+    "506": [
+      1,
+      144,
+      64,
+      768
+    ],
+    "507": [
+      1,
+      144,
+      64,
+      768
+    ],
+    "508": [
+      1,
+      144,
+      64,
+      768
+    ],
+    "720": [
+      1,
+      192,
+      32,
+      384
+    ],
+    "511": [
+      1,
+      192,
+      32,
+      384
+    ],
+    "723": [
+      1,
+      192,
+      32,
+      384
+    ],
+    "514": [
+      1,
+      192,
+      32,
+      384
+    ],
+    "726": [
+      1,
+      192,
+      32,
+      384
+    ],
+    "517": [
+      1,
+      192,
+      32,
+      384
+    ],
+    "729": [
+      1,
+      192,
+      32,
+      384
+    ],
+    "520": [
+      1,
+      192,
+      32,
+      384
+    ],
+    "522": [
+      1,
+      192,
+      32,
+      48
+    ],
+    "523": [
+      1,
+      192,
+      32,
+      48
+    ],
+    "524": [
+      1,
+      192,
+      32,
+      48
+    ],
+    "526": [
+      1,
+      192,
+      32,
+      384
+    ],
+    "527": [
+      1,
+      192,
+      32,
+      384
+    ],
+    "528": [
+      1,
+      192,
+      32,
+      384
+    ],
+    "529": [
+      1,
+      192,
+      32,
+      384
+    ],
+    "732": [
+      1,
+      240,
+      16,
+      192
+    ],
+    "532": [
+      1,
+      240,
+      16,
+      192
+    ],
+    "735": [
+      1,
+      240,
+      16,
+      192
+    ],
+    "535": [
+      1,
+      240,
+      16,
+      192
+    ],
+    "738": [
+      1,
+      240,
+      16,
+      192
+    ],
+    "538": [
+      1,
+      240,
+      16,
+      192
+    ],
+    "741": [
+      1,
+      240,
+      16,
+      192
+    ],
+    "541": [
+      1,
+      240,
+      16,
+      192
+    ],
+    "543": [
+      1,
+      240,
+      16,
+      24
+    ],
+    "544": [
+      1,
+      240,
+      16,
+      24
+    ],
+    "545": [
+      1,
+      240,
+      16,
+      24
+    ],
+    "547": [
+      1,
+      240,
+      16,
+      192
+    ],
+    "548": [
+      1,
+      240,
+      16,
+      192
+    ],
+    "549": [
+      1,
+      240,
+      16,
+      192
+    ],
+    "550": [
+      1,
+      240,
+      16,
+      192
+    ],
+    "744": [
+      1,
+      288,
+      8,
+      96
+    ],
+    "553": [
+      1,
+      288,
+      8,
+      96
+    ],
+    "747": [
+      1,
+      288,
+      8,
+      96
+    ],
+    "556": [
+      1,
+      288,
+      8,
+      96
+    ],
+    "750": [
+      1,
+      288,
+      8,
+      96
+    ],
+    "559": [
+      1,
+      288,
+      8,
+      96
+    ],
+    "753": [
+      1,
+      288,
+      8,
+      96
+    ],
+    "562": [
+      1,
+      288,
+      8,
+      96
+    ],
+    "564": [
+      1,
+      288,
+      8,
+      12
+    ],
+    "565": [
+      1,
+      288,
+      8,
+      12
+    ],
+    "566": [
+      1,
+      288,
+      8,
+      12
+    ],
+    "568": [
+      1,
+      288,
+      8,
+      96
+    ],
+    "569": [
+      1,
+      288,
+      8,
+      96
+    ],
+    "570": [
+      1,
+      288,
+      8,
+      96
+    ],
+    "571": [
+      1,
+      288,
+      8,
+      96
+    ],
+    "572": [
+      1,
+      240,
+      16,
+      192
+    ],
+    "573": [
+      1,
+      240,
+      16,
+      192
+    ],
+    "574": [
+      1,
+      240,
+      16,
+      192
+    ],
+    "575": [
+      1,
+      240,
+      16,
+      192
+    ],
+    "756": [
+      1,
+      240,
+      16,
+      192
+    ],
+    "578": [
+      1,
+      240,
+      16,
+      192
+    ],
+    "759": [
+      1,
+      240,
+      16,
+      192
+    ],
+    "581": [
+      1,
+      240,
+      16,
+      192
+    ],
+    "762": [
+      1,
+      240,
+      16,
+      192
+    ],
+    "584": [
+      1,
+      240,
+      16,
+      192
+    ],
+    "586": [
+      1,
+      240,
+      16,
+      24
+    ],
+    "587": [
+      1,
+      240,
+      16,
+      24
+    ],
+    "588": [
+      1,
+      240,
+      16,
+      24
+    ],
+    "590": [
+      1,
+      240,
+      16,
+      192
+    ],
+    "591": [
+      1,
+      240,
+      16,
+      192
+    ],
+    "592": [
+      1,
+      240,
+      16,
+      192
+    ],
+    "593": [
+      1,
+      240,
+      16,
+      192
+    ],
+    "594": [
+      1,
+      192,
+      32,
+      384
+    ],
+    "595": [
+      1,
+      192,
+      32,
+      384
+    ],
+    "596": [
+      1,
+      192,
+      32,
+      384
+    ],
+    "597": [
+      1,
+      192,
+      32,
+      384
+    ],
+    "765": [
+      1,
+      192,
+      32,
+      384
+    ],
+    "600": [
+      1,
+      192,
+      32,
+      384
+    ],
+    "768": [
+      1,
+      192,
+      32,
+      384
+    ],
+    "603": [
+      1,
+      192,
+      32,
+      384
+    ],
+    "771": [
+      1,
+      192,
+      32,
+      384
+    ],
+    "606": [
+      1,
+      192,
+      32,
+      384
+    ],
+    "608": [
+      1,
+      192,
+      32,
+      48
+    ],
+    "609": [
+      1,
+      192,
+      32,
+      48
+    ],
+    "610": [
+      1,
+      192,
+      32,
+      48
+    ],
+    "612": [
+      1,
+      192,
+      32,
+      384
+    ],
+    "613": [
+      1,
+      192,
+      32,
+      384
+    ],
+    "614": [
+      1,
+      192,
+      32,
+      384
+    ],
+    "615": [
+      1,
+      192,
+      32,
+      384
+    ],
+    "616": [
+      1,
+      144,
+      64,
+      768
+    ],
+    "617": [
+      1,
+      144,
+      64,
+      768
+    ],
+    "618": [
+      1,
+      144,
+      64,
+      768
+    ],
+    "619": [
+      1,
+      144,
+      64,
+      768
+    ],
+    "774": [
+      1,
+      144,
+      64,
+      768
+    ],
+    "622": [
+      1,
+      144,
+      64,
+      768
+    ],
+    "777": [
+      1,
+      144,
+      64,
+      768
+    ],
+    "625": [
+      1,
+      144,
+      64,
+      768
+    ],
+    "780": [
+      1,
+      144,
+      64,
+      768
+    ],
+    "628": [
+      1,
+      144,
+      64,
+      768
+    ],
+    "630": [
+      1,
+      144,
+      64,
+      96
+    ],
+    "631": [
+      1,
+      144,
+      64,
+      96
+    ],
+    "632": [
+      1,
+      144,
+      64,
+      96
+    ],
+    "634": [
+      1,
+      144,
+      64,
+      768
+    ],
+    "635": [
+      1,
+      144,
+      64,
+      768
+    ],
+    "636": [
+      1,
+      144,
+      64,
+      768
+    ],
+    "637": [
+      1,
+      144,
+      64,
+      768
+    ],
+    "638": [
+      1,
+      96,
+      128,
+      1536
+    ],
+    "639": [
+      1,
+      96,
+      128,
+      1536
+    ],
+    "640": [
+      1,
+      96,
+      128,
+      1536
+    ],
+    "641": [
+      1,
+      96,
+      128,
+      1536
+    ],
+    "783": [
+      1,
+      96,
+      128,
+      1536
+    ],
+    "644": [
+      1,
+      96,
+      128,
+      1536
+    ],
+    "786": [
+      1,
+      96,
+      128,
+      1536
+    ],
+    "647": [
+      1,
+      96,
+      128,
+      1536
+    ],
+    "789": [
+      1,
+      96,
+      128,
+      1536
+    ],
+    "650": [
+      1,
+      96,
+      128,
+      1536
+    ],
+    "652": [
+      1,
+      96,
+      128,
+      192
+    ],
+    "653": [
+      1,
+      96,
+      128,
+      192
+    ],
+    "654": [
+      1,
+      96,
+      128,
+      192
+    ],
+    "656": [
+      1,
+      96,
+      128,
+      1536
+    ],
+    "657": [
+      1,
+      96,
+      128,
+      1536
+    ],
+    "658": [
+      1,
+      96,
+      128,
+      1536
+    ],
+    "659": [
+      1,
+      96,
+      128,
+      1536
+    ],
+    "660": [
+      1,
+      48,
+      256,
+      3072
+    ],
+    "661": [
+      1,
+      48,
+      256,
+      3072
+    ],
+    "662": [
+      1,
+      48,
+      256,
+      3072
+    ],
+    "663": [
+      1,
+      48,
+      256,
+      3072
+    ],
+    "792": [
+      1,
+      48,
+      256,
+      3072
+    ],
+    "666": [
+      1,
+      48,
+      256,
+      3072
+    ],
+    "795": [
+      1,
+      48,
+      256,
+      3072
+    ],
+    "669": [
+      1,
+      48,
+      256,
+      3072
+    ],
+    "798": [
+      1,
+      48,
+      256,
+      3072
+    ],
+    "672": [
+      1,
+      48,
+      256,
+      3072
+    ],
+    "674": [
+      1,
+      48,
+      256,
+      384
+    ],
+    "675": [
+      1,
+      48,
+      256,
+      384
+    ],
+    "676": [
+      1,
+      48,
+      256,
+      384
+    ],
+    "678": [
+      1,
+      48,
+      256,
+      3072
+    ],
+    "679": [
+      1,
+      48,
+      256,
+      3072
+    ],
+    "680": [
+      1,
+      48,
+      256,
+      3072
+    ],
+    "681": [
+      1,
+      48,
+      256,
+      3072
+    ],
+    "682": [
+      1,
+      48,
+      3072,
+      256
+    ],
+    "output": [
+      1,
+      4,
+      3072,
+      256
+    ]
+  },
+  "livePeakNoInplace": {
+    "node": 13,
+    "op": "BatchNormalization",
+    "MiB": 432.0,
+    "live": {
+      "463": [
+        1,
+        48,
+        256,
+        3072
+      ],
+      "464": [
+        1,
+        48,
+        256,
+        3072
+      ],
+      "457": [
+        1,
+        48,
+        256,
+        3072
+      ]
+    }
+  },
+  "rows": [
+    {
+      "i": 0,
+      "op": "Conv",
+      "shape": [
+        1,
+        48,
+        3072,
+        256
+      ],
+      "MiB": 144.0
+    },
+    {
+      "i": 1,
+      "op": "Relu",
+      "shape": [
+        1,
+        48,
+        3072,
+        256
+      ],
+      "MiB": 144.0
+    },
+    {
+      "i": 2,
+      "op": "Transpose",
+      "shape": [
+        1,
+        48,
+        256,
+        3072
+      ],
+      "MiB": 144.0
+    },
+    {
+      "i": 3,
+      "op": "Conv",
+      "shape": [
+        1,
+        48,
+        256,
+        3072
+      ],
+      "MiB": 144.0
+    },
+    {
+      "i": 4,
+      "op": "Relu",
+      "shape": [
+        1,
+        48,
+        256,
+        3072
+      ],
+      "MiB": 144.0
+    },
+    {
+      "i": 5,
+      "op": "Conv",
+      "shape": [
+        1,
+        48,
+        256,
+        3072
+      ],
+      "MiB": 144.0
+    },
+    {
+      "i": 6,
+      "op": "Relu",
+      "shape": [
+        1,
+        48,
+        256,
+        3072
+      ],
+      "MiB": 144.0
+    },
+    {
+      "i": 7,
+      "op": "Conv",
+      "shape": [
+        1,
+        48,
+        256,
+        3072
+      ],
+      "MiB": 144.0
+    },
+    {
+      "i": 8,
+      "op": "Relu",
+      "shape": [
+        1,
+        48,
+        256,
+        3072
+      ],
+      "MiB": 144.0
+    },
+    {
+      "i": 9,
+      "op": "MatMul",
+      "shape": [
+        1,
+        48,
+        256,
+        384
+      ],
+      "MiB": 18.0
+    },
+    {
+      "i": 10,
+      "op": "BatchNormalization",
+      "shape": [
+        1,
+        48,
+        256,
+        384
+      ],
+      "MiB": 18.0
+    },
+    {
+      "i": 11,
+      "op": "Relu",
+      "shape": [
+        1,
+        48,
+        256,
+        384
+      ],
+      "MiB": 18.0
+    },
+    {
+      "i": 12,
+      "op": "MatMul",
+      "shape": [
+        1,
+        48,
+        256,
+        3072
+      ],
+      "MiB": 144.0
+    },
+    {
+      "i": 13,
+      "op": "BatchNormalization",
+      "shape": [
+        1,
+        48,
+        256,
+        3072
+      ],
+      "MiB": 144.0
+    },
+    {
+      "i": 14,
+      "op": "Relu",
+      "shape": [
+        1,
+        48,
+        256,
+        3072
+      ],
+      "MiB": 144.0
+    },
+    {
+      "i": 15,
+      "op": "Add",
+      "shape": [
+        1,
+        48,
+        256,
+        3072
+      ],
+      "MiB": 144.0
+    },
+    {
+      "i": 16,
+      "op": "Conv",
+      "shape": [
+        1,
+        96,
+        128,
+        1536
+      ],
+      "MiB": 72.0
+    },
+    {
+      "i": 17,
+      "op": "Relu",
+      "shape": [
+        1,
+        96,
+        128,
+        1536
+      ],
+      "MiB": 72.0
+    },
+    {
+      "i": 18,
+      "op": "Conv",
+      "shape": [
+        1,
+        96,
+        128,
+        1536
+      ],
+      "MiB": 72.0
+    },
+    {
+      "i": 19,
+      "op": "Relu",
+      "shape": [
+        1,
+        96,
+        128,
+        1536
+      ],
+      "MiB": 72.0
+    },
+    {
+      "i": 20,
+      "op": "Conv",
+      "shape": [
+        1,
+        96,
+        128,
+        1536
+      ],
+      "MiB": 72.0
+    },
+    {
+      "i": 21,
+      "op": "Relu",
+      "shape": [
+        1,
+        96,
+        128,
+        1536
+      ],
+      "MiB": 72.0
+    },
+    {
+      "i": 22,
+      "op": "Conv",
+      "shape": [
+        1,
+        96,
+        128,
+        1536
+      ],
+      "MiB": 72.0
+    },
+    {
+      "i": 23,
+      "op": "Relu",
+      "shape": [
+        1,
+        96,
+        128,
+        1536
+      ],
+      "MiB": 72.0
+    },
+    {
+      "i": 24,
+      "op": "MatMul",
+      "shape": [
+        1,
+        96,
+        128,
+        192
+      ],
+      "MiB": 9.0
+    },
+    {
+      "i": 25,
+      "op": "BatchNormalization",
+      "shape": [
+        1,
+        96,
+        128,
+        192
+      ],
+      "MiB": 9.0
+    },
+    {
+      "i": 26,
+      "op": "Relu",
+      "shape": [
+        1,
+        96,
+        128,
+        192
+      ],
+      "MiB": 9.0
+    },
+    {
+      "i": 27,
+      "op": "MatMul",
+      "shape": [
+        1,
+        96,
+        128,
+        1536
+      ],
+      "MiB": 72.0
+    },
+    {
+      "i": 28,
+      "op": "BatchNormalization",
+      "shape": [
+        1,
+        96,
+        128,
+        1536
+      ],
+      "MiB": 72.0
+    },
+    {
+      "i": 29,
+      "op": "Relu",
+      "shape": [
+        1,
+        96,
+        128,
+        1536
+      ],
+      "MiB": 72.0
+    },
+    {
+      "i": 30,
+      "op": "Add",
+      "shape": [
+        1,
+        96,
+        128,
+        1536
+      ],
+      "MiB": 72.0
+    },
+    {
+      "i": 31,
+      "op": "Conv",
+      "shape": [
+        1,
+        144,
+        64,
+        768
+      ],
+      "MiB": 27.0
+    },
+    {
+      "i": 32,
+      "op": "Relu",
+      "shape": [
+        1,
+        144,
+        64,
+        768
+      ],
+      "MiB": 27.0
+    },
+    {
+      "i": 33,
+      "op": "Conv",
+      "shape": [
+        1,
+        144,
+        64,
+        768
+      ],
+      "MiB": 27.0
+    },
+    {
+      "i": 34,
+      "op": "Relu",
+      "shape": [
+        1,
+        144,
+        64,
+        768
+      ],
+      "MiB": 27.0
+    },
+    {
+      "i": 35,
+      "op": "Conv",
+      "shape": [
+        1,
+        144,
+        64,
+        768
+      ],
+      "MiB": 27.0
+    },
+    {
+      "i": 36,
+      "op": "Relu",
+      "shape": [
+        1,
+        144,
+        64,
+        768
+      ],
+      "MiB": 27.0
+    },
+    {
+      "i": 37,
+      "op": "Conv",
+      "shape": [
+        1,
+        144,
+        64,
+        768
+      ],
+      "MiB": 27.0
+    },
+    {
+      "i": 38,
+      "op": "Relu",
+      "shape": [
+        1,
+        144,
+        64,
+        768
+      ],
+      "MiB": 27.0
+    },
+    {
+      "i": 39,
+      "op": "MatMul",
+      "shape": [
+        1,
+        144,
+        64,
+        96
+      ],
+      "MiB": 3.375
+    },
+    {
+      "i": 40,
+      "op": "BatchNormalization",
+      "shape": [
+        1,
+        144,
+        64,
+        96
+      ],
+      "MiB": 3.375
+    },
+    {
+      "i": 41,
+      "op": "Relu",
+      "shape": [
+        1,
+        144,
+        64,
+        96
+      ],
+      "MiB": 3.375
+    },
+    {
+      "i": 42,
+      "op": "MatMul",
+      "shape": [
+        1,
+        144,
+        64,
+        768
+      ],
+      "MiB": 27.0
+    },
+    {
+      "i": 43,
+      "op": "BatchNormalization",
+      "shape": [
+        1,
+        144,
+        64,
+        768
+      ],
+      "MiB": 27.0
+    },
+    {
+      "i": 44,
+      "op": "Relu",
+      "shape": [
+        1,
+        144,
+        64,
+        768
+      ],
+      "MiB": 27.0
+    },
+    {
+      "i": 45,
+      "op": "Add",
+      "shape": [
+        1,
+        144,
+        64,
+        768
+      ],
+      "MiB": 27.0
+    },
+    {
+      "i": 46,
+      "op": "Conv",
+      "shape": [
+        1,
+        192,
+        32,
+        384
+      ],
+      "MiB": 9.0
+    },
+    {
+      "i": 47,
+      "op": "Relu",
+      "shape": [
+        1,
+        192,
+        32,
+        384
+      ],
+      "MiB": 9.0
+    },
+    {
+      "i": 48,
+      "op": "Conv",
+      "shape": [
+        1,
+        192,
+        32,
+        384
+      ],
+      "MiB": 9.0
+    },
+    {
+      "i": 49,
+      "op": "Relu",
+      "shape": [
+        1,
+        192,
+        32,
+        384
+      ],
+      "MiB": 9.0
+    },
+    {
+      "i": 50,
+      "op": "Conv",
+      "shape": [
+        1,
+        192,
+        32,
+        384
+      ],
+      "MiB": 9.0
+    },
+    {
+      "i": 51,
+      "op": "Relu",
+      "shape": [
+        1,
+        192,
+        32,
+        384
+      ],
+      "MiB": 9.0
+    },
+    {
+      "i": 52,
+      "op": "Conv",
+      "shape": [
+        1,
+        192,
+        32,
+        384
+      ],
+      "MiB": 9.0
+    },
+    {
+      "i": 53,
+      "op": "Relu",
+      "shape": [
+        1,
+        192,
+        32,
+        384
+      ],
+      "MiB": 9.0
+    },
+    {
+      "i": 54,
+      "op": "MatMul",
+      "shape": [
+        1,
+        192,
+        32,
+        48
+      ],
+      "MiB": 1.125
+    },
+    {
+      "i": 55,
+      "op": "BatchNormalization",
+      "shape": [
+        1,
+        192,
+        32,
+        48
+      ],
+      "MiB": 1.125
+    },
+    {
+      "i": 56,
+      "op": "Relu",
+      "shape": [
+        1,
+        192,
+        32,
+        48
+      ],
+      "MiB": 1.125
+    },
+    {
+      "i": 57,
+      "op": "MatMul",
+      "shape": [
+        1,
+        192,
+        32,
+        384
+      ],
+      "MiB": 9.0
+    },
+    {
+      "i": 58,
+      "op": "BatchNormalization",
+      "shape": [
+        1,
+        192,
+        32,
+        384
+      ],
+      "MiB": 9.0
+    },
+    {
+      "i": 59,
+      "op": "Relu",
+      "shape": [
+        1,
+        192,
+        32,
+        384
+      ],
+      "MiB": 9.0
+    },
+    {
+      "i": 60,
+      "op": "Add",
+      "shape": [
+        1,
+        192,
+        32,
+        384
+      ],
+      "MiB": 9.0
+    },
+    {
+      "i": 61,
+      "op": "Conv",
+      "shape": [
+        1,
+        240,
+        16,
+        192
+      ],
+      "MiB": 2.8125
+    },
+    {
+      "i": 62,
+      "op": "Relu",
+      "shape": [
+        1,
+        240,
+        16,
+        192
+      ],
+      "MiB": 2.8125
+    },
+    {
+      "i": 63,
+      "op": "Conv",
+      "shape": [
+        1,
+        240,
+        16,
+        192
+      ],
+      "MiB": 2.8125
+    },
+    {
+      "i": 64,
+      "op": "Relu",
+      "shape": [
+        1,
+        240,
+        16,
+        192
+      ],
+      "MiB": 2.8125
+    },
+    {
+      "i": 65,
+      "op": "Conv",
+      "shape": [
+        1,
+        240,
+        16,
+        192
+      ],
+      "MiB": 2.8125
+    },
+    {
+      "i": 66,
+      "op": "Relu",
+      "shape": [
+        1,
+        240,
+        16,
+        192
+      ],
+      "MiB": 2.8125
+    },
+    {
+      "i": 67,
+      "op": "Conv",
+      "shape": [
+        1,
+        240,
+        16,
+        192
+      ],
+      "MiB": 2.8125
+    },
+    {
+      "i": 68,
+      "op": "Relu",
+      "shape": [
+        1,
+        240,
+        16,
+        192
+      ],
+      "MiB": 2.8125
+    },
+    {
+      "i": 69,
+      "op": "MatMul",
+      "shape": [
+        1,
+        240,
+        16,
+        24
+      ],
+      "MiB": 0.3515625
+    },
+    {
+      "i": 70,
+      "op": "BatchNormalization",
+      "shape": [
+        1,
+        240,
+        16,
+        24
+      ],
+      "MiB": 0.3515625
+    },
+    {
+      "i": 71,
+      "op": "Relu",
+      "shape": [
+        1,
+        240,
+        16,
+        24
+      ],
+      "MiB": 0.3515625
+    },
+    {
+      "i": 72,
+      "op": "MatMul",
+      "shape": [
+        1,
+        240,
+        16,
+        192
+      ],
+      "MiB": 2.8125
+    },
+    {
+      "i": 73,
+      "op": "BatchNormalization",
+      "shape": [
+        1,
+        240,
+        16,
+        192
+      ],
+      "MiB": 2.8125
+    },
+    {
+      "i": 74,
+      "op": "Relu",
+      "shape": [
+        1,
+        240,
+        16,
+        192
+      ],
+      "MiB": 2.8125
+    },
+    {
+      "i": 75,
+      "op": "Add",
+      "shape": [
+        1,
+        240,
+        16,
+        192
+      ],
+      "MiB": 2.8125
+    },
+    {
+      "i": 76,
+      "op": "Conv",
+      "shape": [
+        1,
+        288,
+        8,
+        96
+      ],
+      "MiB": 0.84375
+    },
+    {
+      "i": 77,
+      "op": "Relu",
+      "shape": [
+        1,
+        288,
+        8,
+        96
+      ],
+      "MiB": 0.84375
+    },
+    {
+      "i": 78,
+      "op": "Conv",
+      "shape": [
+        1,
+        288,
+        8,
+        96
+      ],
+      "MiB": 0.84375
+    },
+    {
+      "i": 79,
+      "op": "Relu",
+      "shape": [
+        1,
+        288,
+        8,
+        96
+      ],
+      "MiB": 0.84375
+    },
+    {
+      "i": 80,
+      "op": "Conv",
+      "shape": [
+        1,
+        288,
+        8,
+        96
+      ],
+      "MiB": 0.84375
+    },
+    {
+      "i": 81,
+      "op": "Relu",
+      "shape": [
+        1,
+        288,
+        8,
+        96
+      ],
+      "MiB": 0.84375
+    },
+    {
+      "i": 82,
+      "op": "Conv",
+      "shape": [
+        1,
+        288,
+        8,
+        96
+      ],
+      "MiB": 0.84375
+    },
+    {
+      "i": 83,
+      "op": "Relu",
+      "shape": [
+        1,
+        288,
+        8,
+        96
+      ],
+      "MiB": 0.84375
+    },
+    {
+      "i": 84,
+      "op": "MatMul",
+      "shape": [
+        1,
+        288,
+        8,
+        12
+      ],
+      "MiB": 0.10546875
+    },
+    {
+      "i": 85,
+      "op": "BatchNormalization",
+      "shape": [
+        1,
+        288,
+        8,
+        12
+      ],
+      "MiB": 0.10546875
+    },
+    {
+      "i": 86,
+      "op": "Relu",
+      "shape": [
+        1,
+        288,
+        8,
+        12
+      ],
+      "MiB": 0.10546875
+    },
+    {
+      "i": 87,
+      "op": "MatMul",
+      "shape": [
+        1,
+        288,
+        8,
+        96
+      ],
+      "MiB": 0.84375
+    },
+    {
+      "i": 88,
+      "op": "BatchNormalization",
+      "shape": [
+        1,
+        288,
+        8,
+        96
+      ],
+      "MiB": 0.84375
+    },
+    {
+      "i": 89,
+      "op": "Relu",
+      "shape": [
+        1,
+        288,
+        8,
+        96
+      ],
+      "MiB": 0.84375
+    },
+    {
+      "i": 90,
+      "op": "Add",
+      "shape": [
+        1,
+        288,
+        8,
+        96
+      ],
+      "MiB": 0.84375
+    },
+    {
+      "i": 91,
+      "op": "ConvTranspose",
+      "shape": [
+        1,
+        240,
+        16,
+        192
+      ],
+      "MiB": 2.8125
+    },
+    {
+      "i": 92,
+      "op": "BatchNormalization",
+      "shape": [
+        1,
+        240,
+        16,
+        192
+      ],
+      "MiB": 2.8125
+    },
+    {
+      "i": 93,
+      "op": "Relu",
+      "shape": [
+        1,
+        240,
+        16,
+        192
+      ],
+      "MiB": 2.8125
+    },
+    {
+      "i": 94,
+      "op": "Mul",
+      "shape": [
+        1,
+        240,
+        16,
+        192
+      ],
+      "MiB": 2.8125
+    },
+    {
+      "i": 95,
+      "op": "Conv",
+      "shape": [
+        1,
+        240,
+        16,
+        192
+      ],
+      "MiB": 2.8125
+    },
+    {
+      "i": 96,
+      "op": "Relu",
+      "shape": [
+        1,
+        240,
+        16,
+        192
+      ],
+      "MiB": 2.8125
+    },
+    {
+      "i": 97,
+      "op": "Conv",
+      "shape": [
+        1,
+        240,
+        16,
+        192
+      ],
+      "MiB": 2.8125
+    },
+    {
+      "i": 98,
+      "op": "Relu",
+      "shape": [
+        1,
+        240,
+        16,
+        192
+      ],
+      "MiB": 2.8125
+    },
+    {
+      "i": 99,
+      "op": "Conv",
+      "shape": [
+        1,
+        240,
+        16,
+        192
+      ],
+      "MiB": 2.8125
+    },
+    {
+      "i": 100,
+      "op": "Relu",
+      "shape": [
+        1,
+        240,
+        16,
+        192
+      ],
+      "MiB": 2.8125
+    },
+    {
+      "i": 101,
+      "op": "MatMul",
+      "shape": [
+        1,
+        240,
+        16,
+        24
+      ],
+      "MiB": 0.3515625
+    },
+    {
+      "i": 102,
+      "op": "BatchNormalization",
+      "shape": [
+        1,
+        240,
+        16,
+        24
+      ],
+      "MiB": 0.3515625
+    },
+    {
+      "i": 103,
+      "op": "Relu",
+      "shape": [
+        1,
+        240,
+        16,
+        24
+      ],
+      "MiB": 0.3515625
+    },
+    {
+      "i": 104,
+      "op": "MatMul",
+      "shape": [
+        1,
+        240,
+        16,
+        192
+      ],
+      "MiB": 2.8125
+    },
+    {
+      "i": 105,
+      "op": "BatchNormalization",
+      "shape": [
+        1,
+        240,
+        16,
+        192
+      ],
+      "MiB": 2.8125
+    },
+    {
+      "i": 106,
+      "op": "Relu",
+      "shape": [
+        1,
+        240,
+        16,
+        192
+      ],
+      "MiB": 2.8125
+    },
+    {
+      "i": 107,
+      "op": "Add",
+      "shape": [
+        1,
+        240,
+        16,
+        192
+      ],
+      "MiB": 2.8125
+    },
+    {
+      "i": 108,
+      "op": "ConvTranspose",
+      "shape": [
+        1,
+        192,
+        32,
+        384
+      ],
+      "MiB": 9.0
+    },
+    {
+      "i": 109,
+      "op": "BatchNormalization",
+      "shape": [
+        1,
+        192,
+        32,
+        384
+      ],
+      "MiB": 9.0
+    },
+    {
+      "i": 110,
+      "op": "Relu",
+      "shape": [
+        1,
+        192,
+        32,
+        384
+      ],
+      "MiB": 9.0
+    },
+    {
+      "i": 111,
+      "op": "Mul",
+      "shape": [
+        1,
+        192,
+        32,
+        384
+      ],
+      "MiB": 9.0
+    },
+    {
+      "i": 112,
+      "op": "Conv",
+      "shape": [
+        1,
+        192,
+        32,
+        384
+      ],
+      "MiB": 9.0
+    },
+    {
+      "i": 113,
+      "op": "Relu",
+      "shape": [
+        1,
+        192,
+        32,
+        384
+      ],
+      "MiB": 9.0
+    },
+    {
+      "i": 114,
+      "op": "Conv",
+      "shape": [
+        1,
+        192,
+        32,
+        384
+      ],
+      "MiB": 9.0
+    },
+    {
+      "i": 115,
+      "op": "Relu",
+      "shape": [
+        1,
+        192,
+        32,
+        384
+      ],
+      "MiB": 9.0
+    },
+    {
+      "i": 116,
+      "op": "Conv",
+      "shape": [
+        1,
+        192,
+        32,
+        384
+      ],
+      "MiB": 9.0
+    },
+    {
+      "i": 117,
+      "op": "Relu",
+      "shape": [
+        1,
+        192,
+        32,
+        384
+      ],
+      "MiB": 9.0
+    },
+    {
+      "i": 118,
+      "op": "MatMul",
+      "shape": [
+        1,
+        192,
+        32,
+        48
+      ],
+      "MiB": 1.125
+    },
+    {
+      "i": 119,
+      "op": "BatchNormalization",
+      "shape": [
+        1,
+        192,
+        32,
+        48
+      ],
+      "MiB": 1.125
+    },
+    {
+      "i": 120,
+      "op": "Relu",
+      "shape": [
+        1,
+        192,
+        32,
+        48
+      ],
+      "MiB": 1.125
+    },
+    {
+      "i": 121,
+      "op": "MatMul",
+      "shape": [
+        1,
+        192,
+        32,
+        384
+      ],
+      "MiB": 9.0
+    },
+    {
+      "i": 122,
+      "op": "BatchNormalization",
+      "shape": [
+        1,
+        192,
+        32,
+        384
+      ],
+      "MiB": 9.0
+    },
+    {
+      "i": 123,
+      "op": "Relu",
+      "shape": [
+        1,
+        192,
+        32,
+        384
+      ],
+      "MiB": 9.0
+    },
+    {
+      "i": 124,
+      "op": "Add",
+      "shape": [
+        1,
+        192,
+        32,
+        384
+      ],
+      "MiB": 9.0
+    },
+    {
+      "i": 125,
+      "op": "ConvTranspose",
+      "shape": [
+        1,
+        144,
+        64,
+        768
+      ],
+      "MiB": 27.0
+    },
+    {
+      "i": 126,
+      "op": "BatchNormalization",
+      "shape": [
+        1,
+        144,
+        64,
+        768
+      ],
+      "MiB": 27.0
+    },
+    {
+      "i": 127,
+      "op": "Relu",
+      "shape": [
+        1,
+        144,
+        64,
+        768
+      ],
+      "MiB": 27.0
+    },
+    {
+      "i": 128,
+      "op": "Mul",
+      "shape": [
+        1,
+        144,
+        64,
+        768
+      ],
+      "MiB": 27.0
+    },
+    {
+      "i": 129,
+      "op": "Conv",
+      "shape": [
+        1,
+        144,
+        64,
+        768
+      ],
+      "MiB": 27.0
+    },
+    {
+      "i": 130,
+      "op": "Relu",
+      "shape": [
+        1,
+        144,
+        64,
+        768
+      ],
+      "MiB": 27.0
+    },
+    {
+      "i": 131,
+      "op": "Conv",
+      "shape": [
+        1,
+        144,
+        64,
+        768
+      ],
+      "MiB": 27.0
+    },
+    {
+      "i": 132,
+      "op": "Relu",
+      "shape": [
+        1,
+        144,
+        64,
+        768
+      ],
+      "MiB": 27.0
+    },
+    {
+      "i": 133,
+      "op": "Conv",
+      "shape": [
+        1,
+        144,
+        64,
+        768
+      ],
+      "MiB": 27.0
+    },
+    {
+      "i": 134,
+      "op": "Relu",
+      "shape": [
+        1,
+        144,
+        64,
+        768
+      ],
+      "MiB": 27.0
+    },
+    {
+      "i": 135,
+      "op": "MatMul",
+      "shape": [
+        1,
+        144,
+        64,
+        96
+      ],
+      "MiB": 3.375
+    },
+    {
+      "i": 136,
+      "op": "BatchNormalization",
+      "shape": [
+        1,
+        144,
+        64,
+        96
+      ],
+      "MiB": 3.375
+    },
+    {
+      "i": 137,
+      "op": "Relu",
+      "shape": [
+        1,
+        144,
+        64,
+        96
+      ],
+      "MiB": 3.375
+    },
+    {
+      "i": 138,
+      "op": "MatMul",
+      "shape": [
+        1,
+        144,
+        64,
+        768
+      ],
+      "MiB": 27.0
+    },
+    {
+      "i": 139,
+      "op": "BatchNormalization",
+      "shape": [
+        1,
+        144,
+        64,
+        768
+      ],
+      "MiB": 27.0
+    },
+    {
+      "i": 140,
+      "op": "Relu",
+      "shape": [
+        1,
+        144,
+        64,
+        768
+      ],
+      "MiB": 27.0
+    },
+    {
+      "i": 141,
+      "op": "Add",
+      "shape": [
+        1,
+        144,
+        64,
+        768
+      ],
+      "MiB": 27.0
+    },
+    {
+      "i": 142,
+      "op": "ConvTranspose",
+      "shape": [
+        1,
+        96,
+        128,
+        1536
+      ],
+      "MiB": 72.0
+    },
+    {
+      "i": 143,
+      "op": "BatchNormalization",
+      "shape": [
+        1,
+        96,
+        128,
+        1536
+      ],
+      "MiB": 72.0
+    },
+    {
+      "i": 144,
+      "op": "Relu",
+      "shape": [
+        1,
+        96,
+        128,
+        1536
+      ],
+      "MiB": 72.0
+    },
+    {
+      "i": 145,
+      "op": "Mul",
+      "shape": [
+        1,
+        96,
+        128,
+        1536
+      ],
+      "MiB": 72.0
+    },
+    {
+      "i": 146,
+      "op": "Conv",
+      "shape": [
+        1,
+        96,
+        128,
+        1536
+      ],
+      "MiB": 72.0
+    },
+    {
+      "i": 147,
+      "op": "Relu",
+      "shape": [
+        1,
+        96,
+        128,
+        1536
+      ],
+      "MiB": 72.0
+    },
+    {
+      "i": 148,
+      "op": "Conv",
+      "shape": [
+        1,
+        96,
+        128,
+        1536
+      ],
+      "MiB": 72.0
+    },
+    {
+      "i": 149,
+      "op": "Relu",
+      "shape": [
+        1,
+        96,
+        128,
+        1536
+      ],
+      "MiB": 72.0
+    },
+    {
+      "i": 150,
+      "op": "Conv",
+      "shape": [
+        1,
+        96,
+        128,
+        1536
+      ],
+      "MiB": 72.0
+    },
+    {
+      "i": 151,
+      "op": "Relu",
+      "shape": [
+        1,
+        96,
+        128,
+        1536
+      ],
+      "MiB": 72.0
+    },
+    {
+      "i": 152,
+      "op": "MatMul",
+      "shape": [
+        1,
+        96,
+        128,
+        192
+      ],
+      "MiB": 9.0
+    },
+    {
+      "i": 153,
+      "op": "BatchNormalization",
+      "shape": [
+        1,
+        96,
+        128,
+        192
+      ],
+      "MiB": 9.0
+    },
+    {
+      "i": 154,
+      "op": "Relu",
+      "shape": [
+        1,
+        96,
+        128,
+        192
+      ],
+      "MiB": 9.0
+    },
+    {
+      "i": 155,
+      "op": "MatMul",
+      "shape": [
+        1,
+        96,
+        128,
+        1536
+      ],
+      "MiB": 72.0
+    },
+    {
+      "i": 156,
+      "op": "BatchNormalization",
+      "shape": [
+        1,
+        96,
+        128,
+        1536
+      ],
+      "MiB": 72.0
+    },
+    {
+      "i": 157,
+      "op": "Relu",
+      "shape": [
+        1,
+        96,
+        128,
+        1536
+      ],
+      "MiB": 72.0
+    },
+    {
+      "i": 158,
+      "op": "Add",
+      "shape": [
+        1,
+        96,
+        128,
+        1536
+      ],
+      "MiB": 72.0
+    },
+    {
+      "i": 159,
+      "op": "ConvTranspose",
+      "shape": [
+        1,
+        48,
+        256,
+        3072
+      ],
+      "MiB": 144.0
+    },
+    {
+      "i": 160,
+      "op": "BatchNormalization",
+      "shape": [
+        1,
+        48,
+        256,
+        3072
+      ],
+      "MiB": 144.0
+    },
+    {
+      "i": 161,
+      "op": "Relu",
+      "shape": [
+        1,
+        48,
+        256,
+        3072
+      ],
+      "MiB": 144.0
+    },
+    {
+      "i": 162,
+      "op": "Mul",
+      "shape": [
+        1,
+        48,
+        256,
+        3072
+      ],
+      "MiB": 144.0
+    },
+    {
+      "i": 163,
+      "op": "Conv",
+      "shape": [
+        1,
+        48,
+        256,
+        3072
+      ],
+      "MiB": 144.0
+    },
+    {
+      "i": 164,
+      "op": "Relu",
+      "shape": [
+        1,
+        48,
+        256,
+        3072
+      ],
+      "MiB": 144.0
+    },
+    {
+      "i": 165,
+      "op": "Conv",
+      "shape": [
+        1,
+        48,
+        256,
+        3072
+      ],
+      "MiB": 144.0
+    },
+    {
+      "i": 166,
+      "op": "Relu",
+      "shape": [
+        1,
+        48,
+        256,
+        3072
+      ],
+      "MiB": 144.0
+    },
+    {
+      "i": 167,
+      "op": "Conv",
+      "shape": [
+        1,
+        48,
+        256,
+        3072
+      ],
+      "MiB": 144.0
+    },
+    {
+      "i": 168,
+      "op": "Relu",
+      "shape": [
+        1,
+        48,
+        256,
+        3072
+      ],
+      "MiB": 144.0
+    },
+    {
+      "i": 169,
+      "op": "MatMul",
+      "shape": [
+        1,
+        48,
+        256,
+        384
+      ],
+      "MiB": 18.0
+    },
+    {
+      "i": 170,
+      "op": "BatchNormalization",
+      "shape": [
+        1,
+        48,
+        256,
+        384
+      ],
+      "MiB": 18.0
+    },
+    {
+      "i": 171,
+      "op": "Relu",
+      "shape": [
+        1,
+        48,
+        256,
+        384
+      ],
+      "MiB": 18.0
+    },
+    {
+      "i": 172,
+      "op": "MatMul",
+      "shape": [
+        1,
+        48,
+        256,
+        3072
+      ],
+      "MiB": 144.0
+    },
+    {
+      "i": 173,
+      "op": "BatchNormalization",
+      "shape": [
+        1,
+        48,
+        256,
+        3072
+      ],
+      "MiB": 144.0
+    },
+    {
+      "i": 174,
+      "op": "Relu",
+      "shape": [
+        1,
+        48,
+        256,
+        3072
+      ],
+      "MiB": 144.0
+    },
+    {
+      "i": 175,
+      "op": "Add",
+      "shape": [
+        1,
+        48,
+        256,
+        3072
+      ],
+      "MiB": 144.0
+    },
+    {
+      "i": 176,
+      "op": "Transpose",
+      "shape": [
+        1,
+        48,
+        3072,
+        256
+      ],
+      "MiB": 144.0
+    },
+    {
+      "i": 177,
+      "op": "Conv",
+      "shape": [
+        1,
+        4,
+        3072,
+        256
+      ],
+      "MiB": 12.0
+    }
+  ]
+}

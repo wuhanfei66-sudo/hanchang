@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; worker-src 'self'; media-src blob:; connect-src 'none'; object-src 'none'; base-uri 'none'">
+<title>憨唱离线录歌</title><link rel="stylesheet" href="screen.css"></head>
+<body><main>
+<header><b>憨唱<span> / 离线录歌</span></b><button id="reset">换歌</button></header>
+<section id="stage">
+<div id="title">选一首，唱给自己</div>
+<div id="lines"><div>戴上耳机</div><strong>准备好了吗？</strong><div>录歌前先试麦</div></div>
+<input type="range" id="seek" aria-label="播放位置" min="0" max="1" step=".01" value="0">
+<div class="row"><time id="now">0:00</time><span id="state">本地处理</span><time id="end">0:00</time></div>
+<div class="controls"><button id="play" disabled>听伴奏</button><button id="record" disabled>● 开始录歌</button><button id="listen" disabled>听合成</button></div>
+</section>
+<p role="status" id="msg">选择本地歌曲即可开始。建议使用立体声文件。</p>
+<div id="found" hidden>
+ <small id="stored"></small>
+ <div class="pair"><button id="restore">继续编辑</button><button id="forget">清除草稿</button></div>
+</div>
+<details open id="import"><summary>歌曲与伴奏</summary>
+<div class="pair"><label class="file">分离原曲<input id="music" type="file" accept="audio/*"></label><label class="file">已有伴奏<input id="back" type="file" accept="audio/*"></label></div>
+<small>从立体声里减弱居中人声，可能留下和声或削弱部分乐器。单声道建议直接导入伴奏。</small>
+<button id="instrument" disabled>保存伴奏 WAV</button></details>
+<details id="words"><summary>歌词与时间</summary>
+<textarea id="text" placeholder="每行一句歌词，或粘贴 LRC"></textarea>
+<div class="pair"><label class="file">导入歌词<input id="lrc" type="file" accept=".txt,.lrc,text/*"></label><button id="align">自动对齐</button></div>
+<small>已有时间会保留。自动估计后，播放伴奏并在每句开始时点「此刻」。</small>
+<div id="sheet"></div><button id="saveLrc" disabled>保存 LRC</button></details>
+<details id="result"><summary>混音与导出</summary>
+<div class="draft-row">
+ <p id="takeRange" role="status"></p>
+ <button id="keep" disabled>保存本机草稿</button>
+ <small>仅保留一份，含伴奏、人声、歌词与混音设置。可在首页清除。清理应用数据或卸载会丢失。</small>
+</div>
+<label>人声 <output id="gainText">100%</output><input id="gain" type="range" min="0" max="250" value="100"></label>
+<label>伴奏 <output id="bedText">75%</output><input id="bed" type="range" min="0" max="150" value="75"></label>
+<label>人声提前 <output id="shiftText">0 ms</output><input id="shift" type="range" min="-800" max="800" step="5" value="0"></label>
+<small>蓝牙有延迟时，向右移动人声提前量，试听到合拍再保存。</small>
+<label>WAV 导出范围
+<select id="trim"><option value="recorded">从开头到录音结束</option><option value="full">保留整首</option></select></label>
+<small>试听和歌词 MV 保留整首伴奏。</small>
+<div class="pair"><button id="wav" disabled>保存混音 WAV</button><button id="mv" disabled>导出歌词 MV</button></div>
+<button id="dry" disabled>保存人声 WAV</button><canvas id="cover" width="540" height="960" hidden></canvas></details>
+<footer>离开前记得保存作品 · 文件只在本机处理</footer>
+</main><script src="studio.js"></script></body></html>

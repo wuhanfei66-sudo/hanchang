@@ -1,0 +1,29 @@
+[Unit]
+Description=Han Sing offline MV generation
+After=han-sing.service
+
+[Service]
+User=han-sing
+Group=han-sing
+WorkingDirectory=/opt/han-sing/current
+Environment=DATA_DIR=/var/lib/han-sing
+Environment=PYTHON=/opt/han-sing/venv/bin/python
+Environment=RECORDING_PYTHON=/opt/han-sing/uvr-venv/bin/python
+ExecStart=/opt/node24/bin/node server/mv-worker.mjs
+Restart=on-failure
+RestartSec=4
+UMask=0077
+Nice=15
+CPUWeight=10
+CPUQuota=100%
+MemoryHigh=640M
+MemoryMax=768M
+TasksMax=64
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/han-sing
+
+[Install]
+WantedBy=multi-user.target

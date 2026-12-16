@@ -1,0 +1,46 @@
+Ultimate Vocal Remover v5.4.0 - Full Application Install
+
+Agreement
+
+Copyright (c) 2022 Ultimate Vocal Remover
+
+If you continue this installation, you are accepting this agreement in full.
+
+Ultimate Vocal Remover - Desktop Bundle
+
+Please read this agreement in full before continuing.
+
+- This installer is intended for those running Windows 10 or higher. 
+- Application functionality for systems running Windows 7 or lower.
+- Application functionality for Intel Pentium & Celeron CPUs systems is not guaranteed.
+
+This bundle contains the UVR interface, Python, PyTorch, and other dependencies needed to run the application effectively.
+
+Website Links: This application, System or Service(s) may contain links to other websites and downloads, and they are solely provided to you as an additional convenience. You understand and acknowledge that by clicking or activating such links you are accessing a site or service outside of this application, and that we do not screen, review, approve, or otherwise endorse any content or information contained in these linked websites. You acknowledge and agree that we, our affiliates and partners are not responsible for the contents of any of these linked websites, including the accuracy or availability of information provided by the linked websites, and we make no representations or warranties regarding your use of the linked websites.
+
+This application is MIT Licensed
+
+Copyright (c) 2022 Ultimate Vocal Remover
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+
+
+
+

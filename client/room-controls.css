@@ -1,0 +1,133 @@
+.confirm-song-layer .layer-body,
+.guide-offer-layer .layer-body,
+.queue-layer .layer-body:has(.queue-empty) {
+  display: grid;
+  align-content: center;
+  justify-items: center;
+}
+.confirm-song-layer .stack, .guide-welcome, .queue-empty { width: min(100%, 400px); }
+.confirm-song-layer p, .guide-welcome p { text-align: center; font-size: 18px; font-weight: 600; }
+
+.song-confirmation {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+  align-items: center;
+}
+.song-confirmation-main {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 14px;
+}
+.song-confirmation-main > label { width: min(240px, 100%); }
+.confirm-actions {
+  width: 100%;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+}
+
+.song-center-actions { display: flex; justify-content: center; align-items: center; gap: 8px; padding: 8px 0; }
+.song-center-actions > button { min-width: min(70%, 210px); }
+
+.songs-layer .layer-body { display: flex; flex-direction: column; }
+.song-picker { flex: 1; display: flex; flex-direction: column; gap: 12px; min-height: 0; }
+.song-toolbar {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 128px;
+  gap: 8px;
+  align-items: center;
+}
+.song-list {
+  flex: 1;
+  min-height: 90px;
+  overflow-y: auto;
+  overflow-x: hidden;
+  overscroll-behavior: contain;
+  padding: 2px;
+}
+.song-item { flex-wrap: wrap; }
+.song-item .lineitem-main { flex: 1 1 200px; }
+.song-item label span { display: flex; align-items: center; gap: 8px; font-size: 14px; font-weight: 600; color: var(--ink); cursor: pointer; }
+.song-item input[type="radio"], .desktop-option input[type="radio"] { width: auto; margin: 0; accent-color: var(--accent); }
+.desktop-option {
+  padding: 12px 14px;
+  border: 1px solid var(--line-strong);
+  background: var(--elevated);
+  border-radius: 14px;
+  gap: 10px;
+}
+.desktop-option > span { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--ink); font-weight: 500; }
+.song-confirm { position: sticky; bottom: 0; width: 100%; min-height: 44px; }
+
+.queue-item {
+  display: grid;
+  gap: 10px;
+  padding: 12px;
+  border-radius: 14px;
+  background: var(--elevated);
+  border: 1px solid var(--line);
+}
+.queue-item + .queue-item { margin-top: 8px; }
+.queue-item-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+.queue-item-actions button { min-height: 32px; font-size: 12px; padding: 5px 10px; border-radius: 8px; }
+.queue-item-actions [data-action="delete-song"] { margin-inline-start: auto; }
+
+/* Mic Practice */
+.mic-practice canvas {
+  display: block;
+  width: 100%;
+  height: clamp(64px, 14vh, 120px);
+  background: linear-gradient(transparent calc(50% - 0.5px), var(--line-strong) 50%, transparent calc(50% + 0.5px)), var(--bg);
+  border: 1px solid var(--line-strong);
+  border-radius: 14px;
+}
+.practice-playback { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.practice-controls { display: grid; gap: 12px; padding-top: 8px; }
+.practice-controls summary { cursor: pointer; margin-bottom: 8px; color: var(--muted); font-size: 13px; }
+.practice-controls output { margin-left: 6px; color: var(--accent); }
+.practice-done { width: 100%; margin-top: 14px; }
+.monitor-mic-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.monitor-mic-actions button { flex: 1 1 130px; }
+
+/* First Use Guide */
+.guide-highlight {
+  outline: 3px solid var(--mint) !important;
+  outline-offset: 3px;
+  border-radius: 12px;
+}
+.first-use-guide {
+  position: fixed;
+  z-index: 30;
+  left: 50%;
+  bottom: calc(78px + var(--safe-bottom));
+  transform: translateX(-50%);
+  width: min(460px, calc(100% - 28px));
+  padding: 16px 18px;
+  border: 1px solid var(--line-strong);
+  border-radius: 18px;
+  color: var(--ink);
+  background: var(--paper);
+  box-shadow: var(--shadow-lg);
+}
+.first-use-guide.guide-near-top { top: max(62px, env(safe-area-inset-top)); bottom: auto; }
+.guide-heading, .guide-actions { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.guide-heading small { color: var(--muted); }
+.first-use-guide p { margin: 8px 0 14px; font-size: 14px; line-height: 1.55; color: var(--muted); }
+.guide-actions > button { min-height: 34px; padding: 5px 12px; }
+.guide-actions > button:first-child { margin-right: auto; }
+.layer.guide-showing .layer-body { padding-bottom: 220px; }
+
+.version-strip {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+  color: var(--muted);
+  font-size: 12px;
+  padding: 0 0 10px;
+}

@@ -1,0 +1,91 @@
+.atmosphere-overlay {
+  --water: #88d7ff;
+  --water-strength: .54;
+  position: fixed;
+  inset: 0;
+  z-index: 24;
+  pointer-events: none;
+  overflow: hidden;
+  contain: strict;
+}
+.atmosphere-overlay[data-level="2"] { --water-strength: .72; }
+.atmosphere-overlay[data-level="3"] { --water-strength: .88; }
+.atmosphere-overlay[data-level="4"] { --water-strength: 1; --water: #b3eaff; }
+.atmosphere-aura {
+  position: absolute;
+  inset: -12% -3%;
+  opacity: var(--water-strength);
+  background:
+    radial-gradient(ellipse at 0 40%, #67c7ff66 0, #5697ec20 8%, transparent 20%),
+    radial-gradient(ellipse at 100% 64%, #72caff63 0, #7199ed20 9%, transparent 20%),
+    radial-gradient(ellipse at 48% 112%, #72c7ff50 0, transparent 50%);
+  animation: water-flow 5s ease-in-out infinite alternate;
+}
+.atmosphere-bubbles i {
+  position: absolute;
+  left: var(--x);
+  bottom: -20px;
+  width: var(--size);
+  height: var(--size);
+  border-radius: 50%;
+  border: 1px solid #b7ecffb0;
+  background: radial-gradient(circle at 30% 27%, #efffffaa 0 9%, #84d2ff28 24%, #4895e80a 60%, #d1f4ff60 90%);
+  box-shadow: 0 0 8px #5abaff55;
+  opacity: 0;
+  animation: water-rise var(--travel) linear var(--delay) infinite;
+}
+.atmosphere-burst { position: absolute; inset: 0; display: grid; place-items: center; visibility: hidden; }
+.celebrating .atmosphere-burst { visibility: visible; }
+.atmosphere-burst span {
+  position: absolute;
+  top: 38%;
+  padding: 8px 22px;
+  color: #ebfaff;
+  font-size: clamp(20px, 4vw, 38px);
+  letter-spacing: .28em;
+  text-shadow: 0 0 9px #287cca, 0 2px 7px #0d254a;
+  background: radial-gradient(ellipse, #276bb88a, transparent 72%);
+}
+.atmosphere-ring {
+  width: 35vmin;
+  height: 35vmin;
+  border: 2px solid var(--water);
+  border-radius: 50%;
+  box-shadow: 0 0 24px #8ad4ff99;
+}
+.atmosphere-mascots {
+  position: absolute;
+  inset: auto 8px calc(60px + env(safe-area-inset-bottom, 0px));
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  gap: clamp(4px, 3vw, 30px);
+}
+.atmosphere-mascots img { width: clamp(60px, 17vw, 135px); height: auto; opacity: 0; }
+.celebrating .atmosphere-burst span { animation: cheer-title 1.55s ease-out both; }
+.celebrating .atmosphere-ring { animation: water-ring 1.35s ease-out both; }
+.celebrating .atmosphere-mascots img { animation: mascot-jump .95s ease-in-out calc(var(--order) * 65ms) both; }
+.atmosphere-overlay[data-level="4"] .atmosphere-burst span { color: #fff4ca; text-shadow: 0 0 14px #e0a84b, 0 2px 7px #0d254a; }
+@keyframes water-flow { from { transform: translateY(8%); } to { transform: translateY(-8%); } }
+@keyframes water-rise {
+  0% { transform: translate3d(0, 0, 0); opacity: 0; }
+  12% { opacity: .65; }
+  85% { opacity: .45; }
+  100% { transform: translate3d(7px, -80vh, 0); opacity: 0; }
+}
+@keyframes cheer-title {
+  0% { opacity: 0; transform: translateY(7px); }
+  12%, 65% { opacity: 1; transform: none; }
+  100% { opacity: 0; }
+}
+@keyframes water-ring { from { transform: scale(.12); opacity: .85; } to { transform: scale(5); opacity: 0; } }
+@keyframes mascot-jump {
+  0%, 100% { opacity: 0; transform: translateY(95%); }
+  20% { opacity: 1; transform: translateY(-12%); }
+  43%, 64% { opacity: 1; transform: translateY(0); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .atmosphere-overlay * { animation: none !important; }
+  .atmosphere-bubbles, .atmosphere-ring { display: none; }
+  .celebrating .atmosphere-mascots img { opacity: 1; }
+}

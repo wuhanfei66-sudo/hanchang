@@ -1,0 +1,55 @@
+{
+  "name": "han-sing",
+  "version": "0.1.24",
+  "private": true,
+  "type": "module",
+  "description": "憨唱 · 好友线上 K 歌聚会",
+  "main": "desktop/main.cjs",
+  "scripts": {
+    "start": "node server/index.mjs",
+    "build": "node scripts/build.mjs",
+    "test": "node --test tests/*.test.mjs",
+    "android:sync": "cap sync android",
+    "ios:sync": "cap sync ios"
+  },
+  "dependencies": {
+    "express": "5.1.0",
+    "ws": "8.18.3",
+    "busboy": "1.6.0",
+    "opus-decoder": "0.7.11",
+    "@capacitor/core": "7.4.3",
+    "@capacitor/android": "7.4.3",
+    "@capacitor/ios": "7.4.3"
+  },
+  "devDependencies": {
+    "esbuild": "0.25.10",
+    "@capacitor/cli": "7.4.3",
+    "electron": "44.8.0",
+    "electron-builder": "26.15.3"
+  },
+  "build": {
+    "appId": "cn.hanchang.app",
+    "productName": "憨唱",
+    "directories": {
+      "output": "../../release"
+    },
+    "files": [
+      "desktop/**",
+      "dist/**",
+      "package.json",
+      "!node_modules/**"
+    ],
+    "asar": true,
+    "win": {
+      "target": "nsis",
+      "signExecutable": false
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "artifactName": "HanSing-Setup-${version}.${ext}"
+    },
+    "npmRebuild": false
+  }
+}

@@ -1,0 +1,17 @@
+{
+  "appId": "cn.hanchang.app",
+  "appName": "憨唱",
+  "webDir": "dist",
+  "server": {
+    "androidScheme": "https",
+    "hostname": "localhost"
+  },
+  "android": {
+    "allowMixedContent": false,
+    "webContentsDebuggingEnabled": false
+  },
+  "ios": {
+    "contentInset": "never",
+    "allowsLinkPreview": false
+  }
+}

@@ -1,0 +1,16 @@
+hansing.cloud {
+    encode zstd gzip
+    header {
+        X-Content-Type-Options nosniff
+        Referrer-Policy same-origin
+        X-Frame-Options DENY
+    }
+    @entry path / /sing
+    redir @entry /sing/?{http.request.uri.query} 302
+    handle_path /sing/* {
+        reverse_proxy 127.0.0.1:3220
+    }
+    handle {
+        respond 404
+    }
+}

@@ -1,0 +1,51 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import {once} from 'node:events';
+import {createRequire} from 'node:module';
+import {createServer} from '../server/index.mjs';
+const {chromium}=createRequire(import.meta.url)(process.env.HAN_PLAYWRIGHT||'playwright');
+const dataDir=fs.mkdtempSync(path.join(os.tmpdir(),'han-studio-'));
+const app=createServer({dataDir,audio:false}),s=app.store;
+const browser=await chromium.launch({headless:true,executablePath:process.env.HAN_CHROME,args:['--use-fake-device-for-media-stream','--use-fake-ui-for-media-stream','--mute-audio']});
+try{
+ app.server.listen(0,'127.0.0.1');await once(app.server,'listening');
+ const base='http://127.0.0.1:'+app.server.address().port;
+ const host=s.identity('房主'),guest=s.identity('听友');
+ assert(!host.admin);
+ const old=s.createParty(host.id,'昨晚');
+ s.run("UPDATE parties SET status='ended',ended=? WHERE id=?",Date.now()-86400000+4500,old.id);
+ const errors=[];
+ async function home(user){
+  const p=await browser.newPage({viewport:{width:360,height:760}});
+  p.setDefaultTimeout(8500);p.on('pageerror',e=>errors.push(e.message));
+  s.set('onboarding:'+user.id,true);
+  await p.addInitScript(u=>localStorage.setItem('han.identity',JSON.stringify(u)),user);
+  await p.goto(base);return p;
+ }
+ const a=await home(host);
+ await a.locator('.party-item').waitFor();
+ await a.locator('.party-item').waitFor({state:'detached'});
+ await a.click('[data-tab=create]');
+ assert.equal(await a.inputValue('[name=visibility]'),'full');assert.equal(await a.locator('#create-party [name=adminKey]').count(),0);
+ await a.fill('#create-party input[name=password]','4321');
+ await a.click('#create-party [type=submit]');
+ await a.waitForSelector('#room');
+ await a.waitForFunction(()=>document.getElementById('network-rtt')?.textContent.includes('ms'));
+ const b=await home(guest);
+ await b.click('[data-tab=directory]');
+ await b.waitForSelector('.directory-room');
+ assert.match(await b.innerText('.directory-room'),/房主/);
+ assert.equal(await b.evaluate(()=>document.documentElement.scrollWidth),360);
+ await b.screenshot({path:'../studio-home.png',fullPage:true});
+ await b.click('.directory-room');
+ await b.fill('#layer input[name=password]','bad');
+ await b.click('#layer .primary');
+ await b.waitForSelector('#toast:not([hidden])');
+ await b.fill('#layer input[name=password]','4321');
+ await b.click('#layer .primary');
+ await b.waitForSelector('#room');
+ await b.waitForFunction(()=>document.querySelector('#online-count')?.textContent.includes('2'));
+ assert.deepEqual(errors,[]);console.log('expiry / password / presence / RTT / mobile passed');
+} finally{await browser.close();await app.close();fs.rmSync(dataDir,{force:true,recursive:true});}

@@ -1,0 +1,7 @@
+# Python 3.11 / 3.12, plus OS packages ffmpeg, libopus0, libsndfile1
+pycryptodome==3.23.0
+mutagen==1.47.0
+numpy==1.26.4
+scipy==1.13.1
+soundfile==0.12.1
+Pillow>=10,<13

@@ -1,0 +1,10 @@
+.home-card .home-tabs{grid-template-columns:repeat(3,minmax(0,1fr))}
+.home-card .home-tabs button{padding-inline:3px;white-space:nowrap}
+#open-rooms .row,.directory-room,.directory-room b{display:flex;align-items:center;justify-content:space-between}
+.directory-room{gap:10px;background:var(--surface);border:1px solid var(--line);border-radius:17px;width:100%;text-align:left;padding:14px;margin-block:8px}
+.directory-room>span{min-width:0;overflow-wrap:anywhere}
+.directory-room b{flex-shrink:0;color:var(--accent);font-size:13px}
+.directory-room small{display:block;color:var(--muted);line-height:1.45;margin-top:4px}
+.online-stack{display:grid;justify-items:center;line-height:1.2}
+#network-rtt{font-size:10px;font-variant-numeric:tabular-nums;white-space:nowrap}
+@media(max-width:430px){.home-card .home-tabs svg{display:none}.home-card .home-tabs button{font-size:13px}}

@@ -1,0 +1,13 @@
+import {build} from 'esbuild';
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import {fileURLToPath} from 'node:url';
+process.chdir(fileURLToPath(new URL('../',import.meta.url)));
+await fs.mkdir('dist',{recursive:true});
+for(const name of ['index.html','style.css','icon-512.png','hanchang-logo.png','manifest.webmanifest','capture-worklet.js'])await fs.copyFile(path.join('client',name),path.join('dist',name));
+await fs.cp('client/effects','dist/effects',{recursive:true});
+await fs.mkdir('dist/licenses',{recursive:true});
+await fs.copyFile('THIRD-PARTY-NOTICES.md','dist/licenses/NOTICE.md');
+for(const [source,name]of [['node_modules/opus-decoder/README.md','opus-decoder-README.md'],['node_modules/opus-decoder/package.json','opus-decoder-package.json'],['node_modules/@capacitor/core/LICENSE','capacitor.txt'],['server/audioshift/LICENSE-MIT','audio-readers.txt'],['server/audioshift/LICENSE-Unlock-Music.txt','unlock-music.txt']])await fs.copyFile(source,path.join('dist/licenses',name));
+await build({absWorkingDir:process.cwd(),entryPoints:['client/app.js'],outfile:'dist/app.js',bundle:true,format:'esm',platform:'browser',target:['safari16','chrome108'],minify:true,legalComments:'eof'});
+console.log('Han Sing web assets built.');
