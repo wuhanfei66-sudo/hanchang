@@ -1,0 +1,72 @@
+name: hanchang
+services:
+  app:
+    image: hanchang-server:20261217
+    build:
+      context: .
+      dockerfile: Dockerfile
+    init: true
+    restart: unless-stopped
+    stop_grace_period: 30s
+    mem_limit: 640m
+    mem_reservation: 480m
+    pids_limit: 160
+    security_opt:
+      - no-new-privileges:true
+    environment:
+      HAN_TRUST_ONE_PROXY: "1"
+      HAN_PROGRAMME_KBPS: "${HAN_PROGRAMME_KBPS:-320}"
+      HAN_DEFER_EXPORTS: "1"
+      HAN_LYRICS_LOOKUP: "${HAN_LYRICS_LOOKUP:-1}"
+      HAN_CLIP_POOL_MIB: "${HAN_CLIP_POOL_MIB:-2048}"
+    volumes:
+      - rooms:/var/lib/han-sing
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3220/api/health',{signal:AbortSignal.timeout(4000)}).then(async r=>{if(!r.ok || !(await r.json()).ok)process.exit(1)}).catch(()=>process.exit(1))"]
+      interval: 30s
+      timeout: 6s
+      retries: 4
+      start_period: 12s
+    logging: &loglimits
+      driver: json-file
+      options:
+        max-size: "8m"
+        max-file: "3"
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    depends_on:
+      app:
+        condition: service_healthy
+    ports:
+      - "0.0.0.0:80:80"
+      - "0.0.0.0:443:443"
+    environment:
+      HAN_DOMAIN: "${HAN_DOMAIN:?Run bash start.sh with your domain first}"
+      GOMEMLIMIT: 96MiB
+    mem_limit: 144m
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - certs:/data
+      - caddy_config:/config
+    logging: *loglimits
+  mv:
+    profiles: ["mv"]
+    image: hanchang-server:20261217
+    pull_policy: never
+    depends_on:
+      app:
+        condition: service_healthy
+    command: ["node", "--max-old-space-size=128", "server/mv-worker.mjs"]
+    init: true
+    restart: unless-stopped
+    mem_limit: 512m
+    cpus: 0.70
+    volumes:
+      - rooms:/var/lib/han-sing
+    logging: *loglimits
+
+volumes:
+  rooms:
+  certs:
+  caddy_config:

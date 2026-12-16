@@ -1,0 +1,16 @@
+{
+    servers {
+        protocols h1 h2
+    }
+}
+
+{$HAN_DOMAIN} {
+    header {
+        X-Content-Type-Options nosniff
+        X-Frame-Options DENY
+        Referrer-Policy same-origin
+        Permissions-Policy "microphone=(self), camera=(), geolocation=()"
+    }
+    encode zstd gzip
+    reverse_proxy app:3220
+}
