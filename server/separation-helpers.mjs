@@ -19,6 +19,12 @@ const STAGES = new Set(['downloading', 'separating', 'uploading']);
 const MODEL = process.env.UVR_MODEL || '/opt/han-sing/uvr/models/UVR_MDXNET_Main.onnx';
 const CONFIG = new URL('./uvr/settings.json', import.meta.url);
 
+// Windows helper packages contain the same settings file with CRLF line endings.
+function configHash(config) {
+ const text = config.toString('utf8').replace(/\r\n?/g, '\n');
+ return hash(Buffer.from(text.replace(/\n/g, '\r\n')));
+}
+
 function wavFrames(file) {
  const fd = fs.openSync(file, 'r');
  try {
@@ -60,7 +66,7 @@ export class SeparationHelpers {
   this.db.exec(fs.readFileSync(new URL('./separation-coordination.sql', import.meta.url), 'utf8'));
   const config = fs.readFileSync(CONFIG);
   this.settings = JSON.parse(config);
-  this.configHash = hash(config);
+  this.configHash = configHash(config);
   this.uploads = new Set();
   this.timer = setInterval(() => {
    try { this.cleanExpired(); } catch (error) { console.warn('清理分离协作缓存:', error.code || error.name); }

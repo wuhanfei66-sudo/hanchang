@@ -121,3 +121,13 @@ test('配对范围、多个助手分领、服务器转交、掉线和分轨回�
  helpers.run("DELETE FROM separation_leases WHERE song=? AND worker='server'",running.id);
  assert.equal((await poll(transfer)).song,running.id);
 });
+
+test('Windows 换行不会改变分离助手配置哈希', async t => {
+ const root=fs.mkdtempSync(path.join(os.tmpdir(),'han-helper-hash-'));
+ const app=createServer({dataDir:root,audio:false});
+ t.after(async()=>{await app.close();fs.rmSync(root,{recursive:true,force:true});});
+ app.jobs.close();
+ const config=fs.readFileSync(new URL('../server/uvr/settings.json',import.meta.url));
+ const windows=Buffer.from(config.toString('utf8').replace(/\r\n?/g,'\n').replace(/\n/g,'\r\n'));
+ assert.equal(app.helpers.configHash,hash(windows));
+});
