@@ -17,6 +17,7 @@ import {AtmosphereEffects} from './atmosphere.js';
 import {LYRIC_LANGUAGES} from '../shared/lyric-languages.mjs';
 import {readLyricFile} from '../shared/lrc.mjs';
 import {attachBatchUpload} from './batch-upload.js';
+import {ComputeSharing} from './compute-share.js';
 import {canDeleteSong, canEditSong} from '../shared/permissions.mjs';
 import {lyricLines, paintKaraoke, paintScrollableLyrics, hasUntimedLyrics, retimeLine, currentLyricIndex} from './lyrics.js';
 import {Capacitor, registerPlugin} from '@capacitor/core';
@@ -2128,6 +2129,8 @@ async function doAction(action, button) {
   if (action === 'record-mv') { showRecordingMV(button.dataset); return; }
   if (action === 'record-mv-existing') { await generateRecordingMV(button.dataset.layout); return; }
   if (action === 'compute') { await showCompute(); return; }
+  if (action === 'compute-share-start') { startComputeShare(); return; }
+  if (action === 'compute-share-stop') { stopComputeShare(); return; }
   if (action === 'compute-movie') {
     await startLocalMovie(button.dataset.performance,button.dataset.layout);
     if(panel?.name==='compute')await showCompute();
@@ -2139,6 +2142,7 @@ async function doAction(action, button) {
     return;
   }
   if (action === 'compute-stop') {
+    if (computeShareState.running) { stopComputeShare(); return; }
     if (localWork?.kind==='separation') await window.hanDesktop.stopSeparation();
     else localWork?.abort?.abort(new Error('已取消本机助力'));
     return;
@@ -2623,44 +2627,138 @@ async function generateRecordingMV(layout, initial) {
 }
 
 let localWork=null;
+let computeShareAuto=true;
+let computeShareState={running:false,phase:'idle',message:'',song:null,error:null};
+let computeShare=null;
+let computeTaskResult=null;
+
+function desktopCompute(){
+  return !!window.hanDesktop?.runSeparation;
+}
+
+function paintComputeTasks(){
+  if(panel?.name!=='compute'||!computeTaskResult)return;
+  const tasks=document.getElementById('compute-tasks');
+  if(!tasks)return;
+  const desktop=desktopCompute(),busy=!!computeShareState.running,localMV=!!movieType(),result=computeTaskResult;
+  tasks.innerHTML=`${desktop?`<strong>歌曲分离</strong>${(result.songs||[]).map(song=>`<div class="record-card row">
+    <strong>${esc(song.title)}</strong><button class="secondary" data-action="compute-separate" data-song="${esc(song.id)}"
+    data-server="${song.assigned==='server'?1:0}" ${song.assigned==='device'||busy?'disabled':''}>
+    ${busy?'持续共享中':song.assigned==='server'?'从服务器接手':song.assigned==='device'?'已有电脑接领':'本机分离'}</button></div>`).join('')||'<small class="muted">暂无待分离曲目</small>'}`:''}
+    <strong>我的 MV</strong>${localMV?(result.movies||[]).map(item=>`<div class="record-card row"><strong>${esc(item.title)} · ${esc(item.ratio||(item.layout==='wide'?'横屏':'竖屏'))}</strong>
+    <button class="secondary" data-action="compute-movie" data-performance="${esc(item.performance)}" data-layout="${esc(item.layout)}"
+    ${busy||item.status.startsWith('local-')?'disabled':''}>${item.status.startsWith('local-')?'设备处理中':item.status==='rendering'?'从服务器接手':'本机生成'}</button></div>`).join('')||'<small class="muted">请先在歌曲录音里加入 MV 队列</small>':'<small class="muted">当前设备的系统组件不支持本机 MP4 编码，可使用服务器生成。</small>'}`;
+}
+
 function renderComputeStatus(){
   const element=document.getElementById('compute-progress');
-  if(!element)return;
-  element.hidden=!localWork;
-  element.textContent=localWork?.message||'';
+  if(element){element.hidden=!localWork;element.textContent=localWork?.message||'';}
+  const share=document.getElementById('compute-share-status');
+  if(share){share.hidden=!computeShareState.message;share.textContent=computeShareState.message||'';}
+  const start=document.getElementById('compute-share-start');
+  if(start)start.hidden=!desktopCompute()||computeShareState.running||computeShareAuto;
+  const shareStop=document.getElementById('compute-share-stop');
+  if(shareStop)shareStop.hidden=!computeShareState.running;
   const stop=document.getElementById('compute-stop');
-  if(stop)stop.hidden=!localWork;
+  if(stop)stop.hidden=!localWork||computeShareState.running;
+}
+
+function startComputeShare(){
+  if(!desktopCompute())return;
+  computeShareAuto=true;
+  const sharing=getComputeShare();
+  if(sharing.running)return;
+  sharing.start();
+  notify('持续共享已开启');
+}
+
+function stopComputeShare(){
+  computeShareAuto=false;
+  if(!computeShare?.running)return;
+  computeShare.stop();
+  notify('持续共享已停止');
+}
+
+function getComputeShare(){
+  if(computeShare)return computeShare;
+  computeShare=new ComputeSharing({
+    tasks:async()=>{
+      const result=await api('compute/tasks?'+new URLSearchParams({desktop:'1',room:state?.party?.id||''}));
+      computeTaskResult=result;
+      paintComputeTasks();
+      return result.songs||[];
+    },
+    claim:song=>api('compute/separation',{method:'POST',body:{song:song.id,room:state?.party?.id}}),
+    run:(token,song)=>runComputerSeparation(token,song),
+    stop:()=>window.hanDesktop?.stopSeparation?.(),
+    blocked:()=>{
+      if(!desktopCompute()||!installed)return '当前客户端不支持持续共享';
+      if(isSinger())return '你正在演唱，结束后会自动继续接取任务';
+      if(localWork?.kind==='movie')return '本机正在生成 MV，结束后会自动继续接取任务';
+      if(localWork?.kind==='separation')return '本机正在分离其他任务，结束后会自动继续';
+      return '';
+    },
+    onState:next=>{
+      const wasRunning=computeShareState.running;
+      if(!next.running&&next.phase==='error')computeShareAuto=false;
+      computeShareState=next;
+      renderComputeStatus();
+      if(wasRunning!==next.running&&panel?.name==='compute')paintComputeTasks();
+    },
+    idleMs:5000,
+    retryMs:8000,
+  });
+  return computeShare;
+}
+
+async function runComputerSeparation(token,song){
+  if(!window.hanDesktop?.runSeparation)throw Error('当前客户端不支持本机分离');
+  if(localWork)throw Error('本机正在处理其他任务');
+  if(isSinger())throw Error('请在下麦后再接领算力任务');
+  const work={kind:'separation',message:'正在准备分离'};
+  localWork=work;renderComputeStatus();
+  const unlisten=window.hanDesktop.onComputeStatus(message=>{work.message=message;renderComputeStatus();});
+  try{await window.hanDesktop.runSeparation({token});}
+  finally{unlisten();if(localWork===work){localWork=null;renderComputeStatus();}}
 }
 
 async function showCompute(){
   if(!installed) return;
   if(!identity?.token)throw Error('请先登录');
-  const desktop=!!window.hanDesktop?.runSeparation;
+  const desktop=desktopCompute();
   const localMV=!!movieType();
   const current={name:'compute'};
   panel=current;
-  layer('算力共享',`<div class="stack"><div class="row">
-    <button class="secondary" type="button" data-action="compute">刷新任务</button>
-    <button class="quiet" id="compute-stop" data-action="compute-stop" hidden>停止本机任务</button>
-    </div><div class="notice" id="compute-progress" aria-live="polite" hidden></div>
-    <div class="stack" id="compute-tasks">正在读取任务…</div></div>`,'compute');
+  layer('算力共享',`<div class="stack">
+    ${desktop?`<div class="stack">
+      <strong>持续共享</strong>
+      <small class="muted">开启后会自动领取服务器上的分离任务，完成后继续下一首；直到你手动停止或退出憨唱。</small>
+      <div class="row">
+        <button class="primary" id="compute-share-start" data-action="compute-share-start" hidden>开始持续共享</button>
+        <button class="secondary" id="compute-share-stop" data-action="compute-share-stop" hidden>停止持续共享</button>
+      </div>
+      <div class="notice" id="compute-share-status" aria-live="polite" hidden></div>
+    </div>`:''}
+    <div class="row">
+      <button class="secondary" type="button" data-action="compute">刷新任务</button>
+      <button class="quiet" id="compute-stop" data-action="compute-stop" hidden>停止本机任务</button>
+    </div>
+    <div class="notice" id="compute-progress" aria-live="polite" hidden></div>
+    <div class="stack" id="compute-tasks">正在读取任务…</div>
+  </div>`,'compute');
   renderComputeStatus();
   const params=new URLSearchParams({desktop:desktop?'1':'0',room:state?.party?.id||''});
   const result=await api('compute/tasks?'+params);
   if(panel!==current)return;
-  const tasks=document.getElementById('compute-tasks');
-  tasks.innerHTML=`${desktop?`<strong>歌曲分离</strong>${result.songs.map(song=>`<div class="record-card row">
-    <strong>${esc(song.title)}</strong><button class="secondary" data-action="compute-separate" data-song="${esc(song.id)}"
-    data-server="${song.assigned==='server'?1:0}" ${song.assigned==='device'?'disabled':''}>
-    ${song.assigned==='server'?'从服务器接手':song.assigned==='device'?'已有电脑接领':'本机分离'}</button></div>`).join('')||'<small class="muted">暂无待分离曲目</small>'}`:''}
-    <strong>我的 MV</strong>${localMV?result.movies.map(item=>`<div class="record-card row"><strong>${esc(item.title)} · ${esc(item.ratio||(item.layout==='wide'?'横屏':'竖屏'))}</strong>
-    <button class="secondary" data-action="compute-movie" data-performance="${esc(item.performance)}" data-layout="${esc(item.layout)}"
-    ${item.status.startsWith('local-')?'disabled':''}>${item.status.startsWith('local-')?'设备处理中':item.status==='rendering'?'从服务器接手':'本机生成'}</button></div>`).join('')||'<small class="muted">请先在歌曲录音里加入 MV 队列</small>':'<small class="muted">当前设备的系统组件不支持本机 MP4 编码，可使用服务器生成。</small>'}`;
+  computeTaskResult=result;
+  paintComputeTasks();
   renderComputeStatus();
+  if(desktop&&computeShareAuto&&!computeShare?.running)startComputeShare();
 }
 
 async function startLocalSeparation(song, takeOver) {
   if(!window.hanDesktop?.runSeparation||localWork)throw Error('请等待本机任务结束');
+  if(computeShareState.running)throw Error('请先停止持续共享');
   if(isSinger())throw Error('请在下麦后再接领算力任务');
   if(takeOver&&!window.confirm('接手后服务器会停止处理这首歌，由你的电脑从头分离。继续吗？'))return;
   const work={kind:'separation',message:'正在准备分离'};
@@ -2675,6 +2773,7 @@ async function startLocalSeparation(song, takeOver) {
 
 async function startLocalMovie(performance,layout,configuration=null) {
   if(!installed||!movieType()||localWork)throw Error('本机现在无法接领 MV');
+  if(computeShareState.running)throw Error('请先停止持续共享');
   if(isSinger())throw Error('请在下麦后再生成 MV');
   const context=new AudioContext(),ready=context.resume();
   let route='recordings/'+performance+'/mv/'+layout;
