@@ -33,6 +33,7 @@ CREATE INDEX IF NOT EXISTS gift_performance_sender ON gifts(performance,sender);
   const userColumns=new Set(this.db.prepare('PRAGMA table_info(users)').all().map(column=>column.name));
   if(!userColumns.has('avatar'))this.db.exec("ALTER TABLE users ADD COLUMN avatar TEXT NOT NULL DEFAULT ''");
   const songColumns=new Set(this.db.prepare('PRAGMA table_info(songs)').all().map(column=>column.name));
+  if(!songColumns.has('auto_lyrics'))this.db.exec("ALTER TABLE songs ADD COLUMN auto_lyrics INTEGER NOT NULL DEFAULT 0 CHECK(auto_lyrics IN (0,1))");
   if(!songColumns.has('source_mode'))this.db.exec("ALTER TABLE songs ADD COLUMN source_mode TEXT NOT NULL DEFAULT 'backing' CHECK(source_mode IN ('original','backing'))");
   if(!songColumns.has('guide_ready'))this.db.exec("ALTER TABLE songs ADD COLUMN guide_ready INTEGER NOT NULL DEFAULT 0 CHECK(guide_ready IN (0,1))");
   for(const [name,type] of [['deleted_at','INTEGER'],['deleted_by','TEXT'],['processing_retries','INTEGER NOT NULL DEFAULT 0'],['retry_at','INTEGER NOT NULL DEFAULT 0'],['lyric_language',"TEXT NOT NULL DEFAULT 'auto'"],['artist',"TEXT NOT NULL DEFAULT ''"],['tags',"TEXT NOT NULL DEFAULT ''"],['alignment_retries','INTEGER NOT NULL DEFAULT 0']])if(!songColumns.has(name))this.db.exec(`ALTER TABLE songs ADD COLUMN ${name} ${type}`);
@@ -61,9 +62,20 @@ CREATE INDEX IF NOT EXISTS gift_performance_sender ON gifts(performance,sender);
    throw error;
   }
  }
- run(sql,...params){return this.db.prepare(sql).run(...params);}
- get(sql,...params){return this.db.prepare(sql).get(...params);}
- all(sql,...params){return this.db.prepare(sql).all(...params);}
+ // Audio and repair packets execute the same short queries many times a second.
+ statements=new Map();
+ statement(sql){
+  let stmt=this.statements.get(sql);
+  if(!stmt){
+   stmt=this.db.prepare(sql);
+   if(this.statements.size>=96)this.statements.delete(this.statements.keys().next().value);
+   this.statements.set(sql,stmt);
+  }
+  return stmt;
+ }
+ run(sql,...params){return this.statement(sql).run(...params);}
+ get(sql,...params){return this.statement(sql).get(...params);}
+ all(sql,...params){return this.statement(sql).all(...params);}
  transaction(fn){this.db.exec('BEGIN IMMEDIATE');try{const x=fn();this.db.exec('COMMIT');return x;}catch(e){this.db.exec('ROLLBACK');throw e;}}
  user(secret){return secret?this.get('SELECT id,name,avatar FROM users WHERE token_hash=?',hash(secret)):null;}
  identity(name){check(typeof name==='string'&&name.trim().length>0&&name.trim().length<=20,'昵称需为1～20个字');const secret=token(),user={id:id(),name:name.trim()};this.run('INSERT INTO users(id,name,token_hash,created) VALUES(?,?,?,?)',user.id,user.name,hash(secret),Date.now());return {...user,token:secret};}
@@ -84,8 +96,11 @@ CREATE INDEX IF NOT EXISTS gift_performance_sender ON gifts(performance,sender);
  }
  set(key,value){this.run('INSERT INTO settings VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value',key,JSON.stringify(value));}
  setting(key,fallback=null){const r=this.get('SELECT value FROM settings WHERE key=?',key);return r?JSON.parse(r.value):fallback;}
- snapshot(party,online=[],live=null,heardSong=null){
-  const p=this.party(party);return {party:p,live,members:this.all('SELECT m.user id,u.name,u.avatar,m.role,m.joined,m.muted FROM members m JOIN users u ON m.user=u.id WHERE m.party=? ORDER BY joined',party).map(m=>({...m,online:online.includes(m.id)})),wallets:this.all('SELECT user,balance FROM members WHERE party=?',party),songs:this.all('SELECT id,party,owner,title,artist,tags,status,detail,duration,CASE WHEN id=? OR id=? THEN timed END timed,CASE WHEN id=? OR id=? THEN lyrics END lyrics,filename,source_mode,guide_ready,lyric_language,created,retry_at,processing_retries FROM songs WHERE deleted_at IS NULL AND (party=? OR COALESCE(filename,\'\')<>\'desktop-audio\') ORDER BY created DESC',live?.song??null,heardSong,live?.song??null,heardSong,party),queue:this.all('SELECT q.*,COALESCE(k.semitones,0) semitones,EXISTS(SELECT 1 FROM queue_duet d WHERE d.id=q.id) duet,u.name,s.title FROM queue q LEFT JOIN queue_pitch k ON k.id=q.id JOIN users u ON q.user=u.id JOIN songs s ON s.id=q.song WHERE q.party=? ORDER BY position',party),performances:this.all('SELECT p.*,u.name,s.title FROM performances p JOIN users u ON p.user=u.id JOIN songs s ON p.song=s.id WHERE p.party=? ORDER BY p.started DESC',party),messages:this.all("SELECT m.id,m.party,CASE WHEN m.type='gift' THEN NULL ELSE m.user END user,m.text,m.type,m.created,CASE WHEN m.type='gift' THEN '' ELSE u.name END name FROM messages m LEFT JOIN users u ON u.id=m.user WHERE m.party=? ORDER BY m.created DESC LIMIT 100",party).reverse().map(m=>m.type==='gift'?{...m,text:publicGiftText(m.text)}:m),tuning:{guide:0,...this.setting('tuning:'+party,{vocal:1,backing:.65,reverb:.15,noise:0,threshold:-18,ratio:2,attack:20,release:120,highpass:80,low:0,mid:0,high:0,limit:.92,offset:0})},aiConfigured:!!aiSettings(this,party).key};
+ songList(party,liveSong=null,heardSong=null){
+  return this.all('SELECT id,party,owner,title,artist,tags,status,detail,duration,CASE WHEN id=? OR id=? THEN timed END timed,CASE WHEN id=? OR id=? THEN lyrics END lyrics,filename,source_mode,guide_ready,lyric_language,created,retry_at,processing_retries FROM songs WHERE deleted_at IS NULL AND (party=? OR COALESCE(filename,\'\')<>\'desktop-audio\') ORDER BY created DESC',liveSong,heardSong,liveSong,heardSong,party);
  }
- close(){try{this.db.close();}finally{this.ownerLock?.close();this.ownerLock=null;}}
+ snapshot(party,online=[],live=null,heardSong=null,{includeSongs=true}={}){
+  const p=this.party(party);return {party:p,live,members:this.all('SELECT m.user id,u.name,u.avatar,m.role,m.joined,m.muted FROM members m JOIN users u ON m.user=u.id WHERE m.party=? ORDER BY joined',party).map(m=>({...m,online:online.includes(m.id)})),wallets:this.all('SELECT user,balance FROM members WHERE party=?',party),songs:includeSongs?this.songList(party,live?.song??null,heardSong):undefined,queue:this.all('SELECT q.*,COALESCE(k.semitones,0) semitones,EXISTS(SELECT 1 FROM queue_duet d WHERE d.id=q.id) duet,u.name,s.title FROM queue q LEFT JOIN queue_pitch k ON k.id=q.id JOIN users u ON q.user=u.id JOIN songs s ON s.id=q.song WHERE q.party=? ORDER BY position',party),performances:this.all('SELECT p.*,u.name,s.title FROM performances p JOIN users u ON p.user=u.id JOIN songs s ON p.song=s.id WHERE p.party=? ORDER BY p.started DESC',party),messages:this.all("SELECT m.id,m.party,CASE WHEN m.type='gift' THEN NULL ELSE m.user END user,m.text,m.type,m.created,CASE WHEN m.type='gift' THEN '' ELSE u.name END name FROM messages m LEFT JOIN users u ON u.id=m.user WHERE m.party=? ORDER BY m.created DESC LIMIT 100",party).reverse().map(m=>m.type==='gift'?{...m,text:publicGiftText(m.text)}:m),tuning:{guide:0,...this.setting('tuning:'+party,{vocal:1,backing:.65,reverb:.15,noise:0,threshold:-18,ratio:2,attack:20,release:120,highpass:80,low:0,mid:0,high:0,limit:.92,offset:0})},aiConfigured:!!aiSettings(this,party).key};
+ }
+ close(){this.statements.clear();try{this.db.close();}finally{this.ownerLock?.close();this.ownerLock=null;}}
 }

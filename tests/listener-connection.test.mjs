@@ -5,7 +5,12 @@ import {runInNewContext} from 'node:vm';
 
 // Exercise the actual room handlers without loading the UI or opening a socket.
 const app = readFileSync(new URL('../client/app.js', import.meta.url), 'utf8');
-const handlers = app.slice(app.indexOf('let expiryTimer,'),app.indexOf('function uptime(')) + app.slice(app.indexOf('let lastSocketData'), app.indexOf('const atmosphere ='));
+function section(start, end) {
+  const from = app.indexOf(start), to = app.indexOf(end, from);
+  assert(from >= 0 && to > from, 'Missing application section ' + start + ' to ' + end);
+  return app.slice(from, to);
+}
+const handlers = section('function currentCatalog()', 'async function act(') + section('let expiryTimer,', 'const roomRow =') + section('let lastSocketData', 'const atmosphere =');
 
 function room() {
   let now = 0, wall = 100000, nextId = 0;

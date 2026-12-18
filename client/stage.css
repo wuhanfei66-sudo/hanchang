@@ -1,43 +1,130 @@
-/* During a performance the lyric pane, chat history and dock share one viewport.
-   Only lyrics and messages scroll. The transport never sits over either pane. */
-#preview-messages { overflow-anchor: none; }
-.room-bar .online-pill { min-height: 40px; padding: 0 2px; }
-.room-bar .online-pill:hover { color: var(--accent); }
-.performing .room-side { min-width: 0; max-height: none; }
-.performing .room-card, .performing .stage { min-height: 0; flex: 1 1 0; }
-.performing .stage { container: stage / size; }
-.performing .stage-head, .stage-timeline, .stage-actions { flex: none; }
+/* The stage: who is singing, the words, the transport. During a performance the
+   stage, the chat and the dock share one viewport. Only lyrics and messages scroll,
+   and the transport never sits over either of them. */
+.stage { display: flex; flex-direction: column; flex: 1 0 auto; min-width: 0; }
 
-.now-playing, .performers, .track-title, .track-detail {
+/* Nobody is singing */
+.stage-idle {
   display: flex;
+  flex-direction: column;
   align-items: center;
+  justify-content: center;
+  gap: 14px;
+  flex: 1;
   min-width: 0;
+  padding-block: 8px;
+  text-align: center;
 }
+.stage-art { display: block; width: min(86%, clamp(170px, 36vh, 340px)); height: auto; stroke: none; overflow: visible; pointer-events: none; }
+.stage-prompt { max-width: 100%; font-size: clamp(18px, 2.2vw, 22px); font-weight: 600; overflow-wrap: anywhere; }
+.stage-idle .primary { min-width: 168px; min-height: 48px; font-size: 16px; }
+.queue-summary {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  max-width: 100%;
+  min-height: 40px;
+  padding: 0 12px;
+  border-radius: var(--radius-s);
+  font-size: 14px;
+  font-weight: 500;
+  white-space: nowrap;
+}
+.queue-summary small { min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--muted); font-size: 14px; }
+.queue-summary svg { width: 16px; height: 16px; color: var(--muted); }
+@media (hover: hover) {
+  .queue-summary:hover { background: var(--wash); }
+}
+
+/* Somebody is singing */
+.performing .room-side { max-height: none; overflow: hidden; }
+.performing .stage { min-height: 0; flex: 1 1 0; container: stage / size; }
+.stage-head, .stage-timeline, .stage-actions { flex: none; }
+.stage-head { min-width: 0; }
+.now-playing, .performers, .track-title, .track-detail { display: flex; align-items: center; min-width: 0; }
 .now-playing { gap: 12px; }
 .performers { flex: none; }
-.performers .avatar {
-  height: 46px;
-  width: 46px;
-  border: 2px solid var(--surface);
-  font-size: 18px;
-}
-.performers .avatar + .avatar { margin-left: -13px; }
+.performers .avatar { width: 44px; height: 44px; font-size: 17px; box-shadow: 0 0 0 2px var(--bg); }
+.performers .avatar + .avatar { margin-left: -8px; }
 .track-info { min-width: 0; }
 .track-title, .track-detail { gap: 8px; }
-.track-title .song-title { font-size: 20px; }
-.track-detail { margin-top: 3px; color: var(--muted); font-size: 13px; }
-.track-detail .singer-name { font-weight: 500; font-size: inherit; }
-.track-detail .live-status { flex: none; font-weight: 600; }
-#duet-turn { max-width: 9em; display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-#duet-turn::before { display: inline-block; margin-right: 5px; vertical-align: .08em; }
+.song-title, .track-detail .singer-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.song-title { font-size: 19px; font-weight: 600; }
+.key-badge { flex: none; padding: 2px 8px; border-radius: var(--radius-s); background: var(--wash); color: var(--muted); font-size: 12px; }
+.track-detail { margin-top: 1px; color: var(--muted); font-size: 13px; }
+.live-status { display: inline-flex; align-items: center; gap: 5px; flex: none; font-weight: 500; }
+.live-status::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
+.now-playing.active .live-status { color: var(--accent); }
+#duet-turn { display: block; max-width: 9em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#duet-turn::before { display: inline-block; margin-right: 5px; vertical-align: .12em; }
+
+/* Lyrics: the line being sung is the largest thing on the screen. Unsung words
+   stay in ink so they can be read ahead, and turn orange as they are sung. */
+.lyrics {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  min-height: 86px;
+  padding: 12px 0 10px;
+  text-align: center;
+}
+.lyric-side {
+  max-width: 100%;
+  min-height: 20px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--muted);
+  font-size: 16px;
+}
+.lyric-main {
+  max-width: 100%;
+  min-height: 32px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: clamp(21px, 2.3vw, 32px);
+  font-weight: 700;
+}
+.lyric-main.lyric-karaoke { position: relative; width: 100%; overflow: hidden; text-overflow: clip; line-height: 1.5; }
+.lyric-karaoke.long-line { text-align: left; }
+.lyric-track { display: inline-block; position: relative; white-space: pre; will-change: transform; }
+.lyric-char { --sung: 0%; position: relative; display: inline-block; color: var(--ink); -webkit-text-fill-color: currentColor; }
+.lyric-char::after {
+  content: attr(data-text);
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: var(--sung);
+  height: 100%;
+  overflow: hidden;
+  white-space: pre;
+  color: var(--brand);
+  -webkit-text-fill-color: currentColor;
+  pointer-events: none;
+}
+.lyric-char.unmatched { opacity: .65; }
+
+/* Lyrics without timing are scrolled by hand. */
+.lyrics.manual {
+  display: block;
+  height: 112px;
+  overflow-y: auto;
+  touch-action: pan-y;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  padding: 8px 12px;
+}
+.manual-line { color: var(--muted); font-size: 16px; font-weight: 500; line-height: 2; text-align: center; }
+.lyrics.manual .manual-line.lyric-main { width: 100%; min-height: 36px; color: var(--ink); font-size: 18px; font-weight: 700; }
+.lyrics.manual .manual-line.lyric-karaoke { padding: 2px 12px; }
+.lyrics.manual .untimed { padding-left: 6px; border-left: 2px solid var(--line-strong); }
+.lyrics.manual .manual-line:not(.lyric-main) { white-space: normal; overflow-wrap: anywhere; }
 
 .room.performing .lyrics { width: 100%; min-height: 0; flex: 1 1 0; }
-.room.performing .lyrics:not(.manual) {
-  container: lyrics / size;
-  margin: 8px 0;
-  padding: 0;
-  gap: 0;
-}
+.room.performing .lyrics:not(.manual) { container: lyrics / size; margin: 8px 0; padding: 0; gap: 0; }
 .lyric-line {
   display: grid;
   align-items: center;
@@ -46,23 +133,12 @@
   max-height: 68px;
   flex: 1 1 0;
   width: 100%;
-  border-radius: 16px;
   --badge: 74px;
   --balance: var(--badge);
 }
 .lyric-line[data-voice] { grid-template-columns: var(--badge) minmax(0, 1fr) var(--balance); }
-.lyric-line.is-current {
-  flex-grow: 1.5;
-  max-height: 96px;
-  background: var(--lyric-bg);
-}
-.lyric-line .lyric-side {
-  min-height: 0;
-  line-height: 1.35;
-  color: var(--muted);
-  font-weight: 500;
-  font-size: clamp(15px, 3.2cqw, 23px);
-}
+.lyric-line.is-current { flex-grow: 1.5; max-height: 96px; }
+.lyric-line .lyric-side { min-height: 0; line-height: 1.35; font-weight: 500; font-size: clamp(15px, 3.2cqw, 23px); }
 .lyric-line .lyric-main {
   min-width: 0;
   min-height: 0;
@@ -70,11 +146,7 @@
   padding: 0 12px;
   font-size: clamp(21px, 5cqw, 36px);
   line-height: 1.35;
-  font-weight: 750;
-  color: white;
-  border-radius: 0;
-  background: transparent;
-  box-shadow: none;
+  font-weight: 700;
 }
 .lyric-line .lyric-main:not(.lyric-karaoke) {
   overflow-y: auto;
@@ -83,54 +155,49 @@
   white-space: normal;
   font-size: clamp(18px, min(5cqw, 9cqh), 34px);
 }
+
+/* Duet parts. My own lines carry the accent; the partner's stay quiet. */
 .part-label {
   justify-self: center;
-  padding: 4px 10px;
   min-width: 0;
   max-width: calc(100% - 8px);
-  font-size: 14px;
-  font-weight: 700;
-  line-height: 1.35;
-  border-radius: 9px;
-  white-space: nowrap;
+  padding: 3px 9px;
+  border-radius: var(--radius-s);
   overflow: hidden;
   text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.35;
 }
-[data-voice="self"], [data-voice="lead"] { --part-bg: #ffd6d1; --part-ink: #90223c; }
-[data-voice="partner"] { --part-bg: #c6eee4; --part-ink: #105d56; }
-[data-voice="both"] { --part-bg: #e7dafa; --part-ink: #60358c; }
-.part-label, .duet-row[data-voice] b {
-  color: var(--part-ink);
-  background: var(--part-bg);
-}
-.is-current .part-label { font-weight: 800; }
+[data-voice="self"], [data-voice="lead"] { --part-bg: var(--brand); --part-ink: var(--on-brand); }
+[data-voice="partner"] { --part-bg: var(--wash-strong); --part-ink: var(--ink); }
+[data-voice="both"] { --part-bg: var(--ink); --part-ink: var(--bg); }
+.part-label, .duet-row[data-voice] b { color: var(--part-ink); background: var(--part-bg); }
+
+/* Transport */
 .stage-timeline {
   display: grid;
   align-items: center;
   grid-template-columns: auto minmax(0, 1fr) auto;
-  gap: 14px;
-  font-variant-numeric: tabular-nums;
-  font-size: 13px;
-  color: var(--muted);
+  gap: 12px;
   min-height: 30px;
+  color: var(--muted);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
 }
-.stage-timeline .seek { min-width: 0; width: 100%; }
-.stage-actions {
-  display: flex;
-  justify-content: center;
-  align-items: center;
-  gap: 10px;
-  margin-top: 10px;
-}
-.stage-actions button { white-space: nowrap; min-width: 0; border-radius: 99px; }
-.stage-actions button.danger { gap: 0; }
-.stage-actions .danger svg { margin-right: 5px; }
+.stage-timeline .seek { display: block; width: 100%; min-width: 0; margin: 0; }
+.progress-track { height: 4px; border-radius: 99px; overflow: hidden; background: var(--line-strong); }
+.progress-track span { display: block; width: 0; height: 100%; border-radius: 99px; background: var(--brand); }
+.stage-actions { display: flex; align-items: center; justify-content: center; gap: 10px; margin-top: 10px; }
+.stage-actions button { min-width: 0; white-space: nowrap; }
+.stage-actions .stop { gap: 0; }
+.stage-actions .stop svg { margin-right: 6px; }
 .duet-bar { display: contents; }
-.guide-levels-layer .guide-controls { margin: 0; grid-template-columns: 1fr; gap: 18px; }
 
 /* Fit the seven-line setting inside the same pane as the five-line default. */
 @container lyrics (max-width: 530px) {
-  .lyric-line { --badge: 58px; --balance: 32px; border-radius: 14px; max-height: 54px; }
+  .lyric-line { --badge: 58px; --balance: 32px; max-height: 54px; }
   .lyric-line.is-current { max-height: 78px; }
   .lyric-line .lyric-main { font-size: clamp(20px, 6.6cqw, 28px); }
   .lyric-line .lyric-side { font-size: clamp(15px, 4.7cqw, 19px); }
@@ -144,20 +211,19 @@
 @container lyrics (max-height: 165px) {
   .lyric-line .lyric-side { font-size: 13px; line-height: 1.1; }
   .lyric-line .lyric-main { font-size: 17px; line-height: 1.15; }
-  .part-label { font-size: 11px; padding: 1px 6px; line-height: 1.2; }
+  .part-label { padding: 1px 6px; font-size: 11px; line-height: 1.2; }
 }
 @container stage (max-width: 520px) {
-  .now-playing { gap: 7px; }
+  .now-playing { gap: 8px; }
   .performers .avatar { width: 34px; height: 34px; font-size: 14px; }
-  .track-title .song-title { font-size: 17px; }
-  .track-detail { font-size: 12px; gap: 5px; margin-top: 1px; }
-  .performing .stage-tools { gap: 0; }
-  .performing .stage-tools .icon-button { min-width: 38px; padding-inline: 2px; }
+  .song-title { font-size: 17px; }
+  .track-detail { gap: 5px; font-size: 12px; }
   .stage-actions { gap: 6px; margin-top: 5px; }
-  .stage-actions button { font-size: 13px; padding: 6px 12px; min-height: 40px; gap: 4px; }
+  .stage-actions button { gap: 4px; min-height: 40px; padding: 6px 12px; font-size: 13px; }
   .stage-actions button svg { width: 16px; height: 16px; }
-  .stage-actions .danger span { display: none; }
-  .stage-timeline { font-size: 12px; gap: 9px; min-height: 26px; }
+  .stage-actions .stop svg { margin-right: 4px; }
+  .stage-actions .stop span { display: none; }
+  .stage-timeline { gap: 9px; min-height: 26px; font-size: 12px; }
 }
 @container stage (max-width: 410px) {
   .performers { display: none; }
@@ -167,42 +233,28 @@
 @container stage (max-width: 323px) {
   .stage-actions button { padding-inline: 8px; font-size: 12px; }
   .stage-actions button svg { display: none; }
-  .track-detail { font-size: 11px; }
-  .track-detail .live-status { font-size: 11px; }
-  .performing .stage-tools .icon-button { min-width: 34px; }
+  .track-detail, .track-detail .live-status { font-size: 11px; }
 }
 
 @media (max-width: 899px) {
-  .room.performing {
-    --stage-share: 1.95fr;
-    grid-template-rows: minmax(0,var(--stage-share)) minmax(0,1fr) auto;
-    gap: 8px;
-    padding: 8px max(9px,var(--safe-right)) max(7px,var(--safe-bottom)) max(9px,var(--safe-left));
-  }
+  .stage-art { width: min(74%, 26vh, 240px); }
+  .stage-idle { gap: 10px; padding-block: 4px; }
+  .room.performing { --stage-share: 1.95fr; grid-template-rows: minmax(0, var(--stage-share)) minmax(0, 1fr) auto; }
   .room.performing[data-lines="3"] { --stage-share: 1.5fr; }
   .room.performing[data-lines="1"] { --stage-share: 1.15fr; }
-  .performing .stage { padding: 10px 12px 12px; }
-  .performing .chat-preview .chat-header { display: none; }
+  .performing .room-side { padding: 10px 14px 12px; }
 }
 @media (max-height: 670px) {
-  .room.performing { --stage-share: 2.35fr; gap: 6px; padding-block: 5px max(5px,var(--safe-bottom)); }
-  .room-bar { min-height: 48px; }
-  .performing .stage { padding: 6px 9px 8px; }
+  .room.performing { --stage-share: 2.35fr; }
+  .performing .room-side { padding: 6px 10px 8px; }
   .room.performing .lyrics:not(.manual) { margin: 3px 0; }
   .stage-actions { margin-top: 3px; }
   .stage-actions button { min-height: 36px; padding-block: 4px; }
 }
+@media (max-height: 560px) {
+  .stage-art { display: none; }
+}
 @media (orientation: landscape) and (max-height: 550px) and (min-width: 540px) {
-  .room.performing {
-    grid-template-columns: minmax(0,1.55fr) minmax(211px,1fr);
-    grid-template-rows: minmax(0,1fr) auto;
-    gap: 6px;
-  }
-  .performing .room-side { grid-row: 1/3; }
-  .room.performing .stage { padding: 4px 8px 6px; }
-  .room.performing .chat-header, .room.performing .inline-chat-form { display: none; }
-  .room.performing .dock { grid-template-columns: repeat(3,minmax(0,1fr)); gap: 3px; padding: 4px; }
-  .room.performing .dock .chat-dock { display: flex; }
-  .am-singing .dock .gift-dock { display: none; }
-  .room.performing .dock button { min-height: 42px; padding-inline: 0; font-size: 12px; flex-direction: column; }
+  .room.performing { grid-template-rows: minmax(0, 1fr) auto; }
+  .performing .room-side { padding: 4px 10px 6px; }
 }

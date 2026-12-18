@@ -3,7 +3,7 @@ import {promisify} from 'node:util';
 import {check} from './store.mjs';
 
 const derive=promisify(scrypt);
-export function installDirectory(app,{clients,rooms,store,limit,state,slots}){
+export function installDirectory(app,{clients,rooms,store,limit,stateJson,slots}){
  const options=id=>store.setting('room-policy:'+id,{visibility:'private'});
  let hashing=0;
  async function digest(value,salt){
@@ -70,6 +70,7 @@ export function installDirectory(app,{clients,rooms,store,limit,state,slots}){
    return store.join(row.code,req.user.id);
   });
   if(store.setting('admin-user:'+req.user.id,false))store.run("UPDATE members SET role='admin' WHERE party=? AND user=?",p.id,req.user.id);
-  res.json({...state(p.id,req.user.id),firstUse:!store.setting('onboarding:'+req.user.id)});
+  const firstUse=!store.setting('onboarding:'+req.user.id);
+  res.type('application/json').send(stateJson(p.id,req.user.id,{firstUse}));
  });
 }

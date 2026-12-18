@@ -5,8 +5,8 @@ const preference = 'han.microphone-input';
 const androidInput = Capacitor.getPlatform()==='android' && !!native;
 export const mobileAudio = Capacitor.getPlatform()==='android' || /Android/i.test(globalThis.navigator?.userAgent||'');
 
-export function microphoneConstraints(choice){
- return {audio:{channelCount:1,sampleRate:48000,echoCancellation:false,noiseSuppression:false,autoGainControl:false,
+export function microphoneConstraints(choice,voice=false){
+ return {audio:{channelCount:1,sampleRate:48000,echoCancellation:voice,noiseSuppression:voice,autoGainControl:false,
   ...(choice?.startsWith('web:')?{deviceId:{exact:choice.slice(4)}}:{})},video:false};
 }
 
@@ -58,15 +58,25 @@ export class Microphone {
  }
 
  // An idle permission/device probe must never leave a live recording track.
- ensure(hold=false){return this.operation(async()=>{
-  try{await this.open(this.selected);}
-  finally{if(!this.enabled&&(!hold||this.closed||this.engine.backgrounded))await this.releaseIdle();}
- });}
+ ensure(hold=false,voice=false){
+  const owner=voice?this.engine.voice.current:null;
+  return this.operation(async()=>{
+   try{await this.open(this.selected,owner);}
+   finally{if(!this.enabled&&(!hold||this.closed||this.engine.backgrounded))await this.releaseIdle();}
+  });
+ }
  async releaseIdle(){
   if(mobileAudio||this.closed)await this.disconnect();
   else await this.stopNative();
  }
- select(choice){return this.operation(async()=>{
+ releaseVoice(){
+  // Queue behind any outstanding permission prompt so a late grant cannot
+  // leave input open or carry speech processing into a singing session.
+  this.operation(()=>this.disconnect()).catch(()=>this.engine.notify('麦克风释放失败，请重新进入房间'));
+ }
+ select(choice){
+  if(this.engine.voice?.isMic())this.engine.leaveVoice();
+  return this.operation(async()=>{
   const engine=this.engine;
   if(engine.calibrating||engine.testingMic||engine.singer()&&engine.state.live?.playing)throw new Error('请先暂停伴奏或结束试麦，再切换麦克风');
   const previous=this.selected;
@@ -82,15 +92,20 @@ export class Microphone {
   finally{if(!this.enabled)await this.releaseIdle();}
  });}
 
- async open(choice){
+ async open(choice,owner=null){
   if(this.closed)throw new Error('已离开房间');
   const engine=this.engine;
+  const voice=!!owner;
+  const cancelled=()=>voice&&engine.voice.current!==owner;
+  if(cancelled())return;
   if(engine.backgrounded)throw new Error('请回到前台再开启麦克风');
   await engine.init();
+  if(cancelled())return;
   if(this.closed||engine.backgrounded)throw new Error('麦克风已停止');
   // Android 6 exposes the plugin, but cannot verify a built-in device.
   if(this.checkDefault&&choice==='native:builtin'){
    const devices=await native.listInputs();
+   if(cancelled())return;
    this.checkDefault=false;
    if(!devices.inputs.some(input=>input.id==='builtin')){
     this.phoneDefault=false;
@@ -106,32 +121,34 @@ export class Microphone {
     const start=performance.now(),{milliseconds}=await native.clock(),end=performance.now();
     if(end-start<best){best=end-start;this.nativeOffset=(start+end)/2-milliseconds;}
    }
+   if(cancelled())return;
    if(this.closed||engine.backgrounded)throw new Error('麦克风已停止');
    const session=crypto.randomUUID();
    this.nativeReady=false;
    this.session=session;
    try{await native.startInput({device:choice.slice(7),session});}
    catch(error){this.session=null;throw error;}
-   if(this.closed||engine.backgrounded){await this.stopNative();return;}
+   if(this.closed||engine.backgrounded||cancelled()){await this.stopNative();return;}
    if(this.session!==session)throw new Error('手机麦克风已断开');
    this.id=choice;this.hardware=false;this.nativeReady=true;
   }else{
-   if(this.stream?.getAudioTracks().some(track=>track.readyState==='live')&&this.opened===choice)return;
+   if(this.stream?.getAudioTracks().some(track=>track.readyState==='live')&&this.opened===choice&&this.voiceMode===voice)return;
    if(!navigator.mediaDevices?.getUserMedia)throw new Error('当前页面无法访问麦克风');
-   const stream=await navigator.mediaDevices.getUserMedia(microphoneConstraints(choice));
+   const stream=await navigator.mediaDevices.getUserMedia(microphoneConstraints(choice,voice));
    const track=stream.getAudioTracks()[0];
-   if(!track||this.closed||engine.backgrounded){stream.getTracks().forEach(t=>t.stop());throw new Error('未取得麦克风输入');}
+   if(!track||this.closed||engine.backgrounded||cancelled()){stream.getTracks().forEach(t=>t.stop());throw new Error('未取得麦克风输入');}
    const {ctx}=engine;
    let input,capture,zero;
    try{
     input=ctx.createMediaStreamSource(stream);
     capture=new AudioWorkletNode(ctx,'han-capture',{numberOfOutputs:1,outputChannelCount:[1],processorOptions:{channels:1}});
     zero=ctx.createGain();zero.gain.value=0;
-    input.connect(capture);capture.connect(zero);zero.connect(ctx.destination);input.connect(engine.earGain);
+    input.connect(capture);capture.connect(zero);zero.connect(ctx.destination);
+    if(!voice)input.connect(engine.earGain);
    }catch(error){input?.disconnect();capture?.disconnect();zero?.disconnect();stream.getTracks().forEach(t=>t.stop());throw error;}
    await this.disconnect();
    this.stream=stream;this.input=input;this.capture=capture;this.zero=zero;
-   this.opened=choice;this.hardware=false;this.id='web:'+(track.getSettings().deviceId||choice.slice(4)||'default');
+   this.voiceMode=voice;this.opened=choice;this.hardware=false;this.id='web:'+(track.getSettings().deviceId||choice.slice(4)||'default');
    track.enabled=this.enabled;
    capture.port.onmessage=event=>{if(this.capture===capture&&this.enabled)engine.captureBlock(event.data);};
    track.onended=()=>{if(this.stream===stream&&this.enabled)engine.inputLost('麦克风已断开，请重新选择输入设备');};
@@ -151,7 +168,7 @@ export class Microphone {
    return;
   }
   if(changed&&!this.session&&!this.stream)this.operation(async()=>{
-   if(this.enabled&&!this.closed&&!this.engine.backgrounded)await this.open(this.selected);
+   if(this.enabled&&!this.closed&&!this.engine.backgrounded)await this.open(this.selected,this.engine.talking?this.engine.voice.current:null);
   }).catch(error=>{if(this.enabled&&!this.closed)this.engine.inputLost(error.message);});
  }
  async stopNative(){
@@ -163,7 +180,10 @@ export class Microphone {
  async disconnect(){
   for(const track of this.stream?.getTracks()||[]){track.onended=null;track.stop();}
   this.stream=null;
-  if(this.capture)this.capture.port.onmessage=null;
+  if(this.capture){
+   this.capture.port.onmessage=null;
+   this.capture.port.postMessage('stop');
+  }
   this.capture?.disconnect();this.input?.disconnect();this.zero?.disconnect();
   this.capture=this.input=this.zero=null;
   await this.stopNative();
@@ -178,7 +198,7 @@ export class Microphone {
   const audioTime=ctx.currentTime-Math.max(0,age)/1000;
   this.hardware=hardware;
   engine.captureBlock({pcm:samples.buffer,audioTime,frame,rate:48000,hardware});
-  if(engine.monitor.ear&&!engine.testingMic&&!engine.calibrating){
+  if(engine.monitor.ear&&!engine.testingMic&&!engine.calibrating&&!engine.talking){
    const source=ctx.createBufferSource();
    source.buffer=ctx.createBuffer(1,960,48000);source.buffer.copyToChannel(samples,0);
    source.connect(engine.earGain);

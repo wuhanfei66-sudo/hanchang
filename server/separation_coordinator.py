@@ -7,10 +7,37 @@ from uuid import uuid4
 
 
 class Coordination:
-    def __init__(self, queue):
+    def __init__(self, queue, store=None):
         self.db = sqlite3.connect(queue / 'coordination.sqlite', timeout=5, isolation_level=None)
         self.db.execute('PRAGMA journal_mode=WAL')
         self.db.executescript(Path(__file__).with_name('separation-coordination.sql').read_text())
+        self.store = None
+        if store:
+            try:
+                self.store = sqlite3.connect(Path(store).resolve().as_uri() + '?mode=ro', uri=True, timeout=5)
+            except sqlite3.Error:
+                self.store = None
+
+    def external_helper_available(self, song, now=None):
+        """Yield to paired helpers and live desktop leases, never to an idle one-song token."""
+        if self.store is None:
+            return False
+        now = int(time.time() * 1000) if now is None else now
+        try:
+            row = self.store.execute(
+                'SELECT party FROM songs WHERE id=? AND deleted_at IS NULL', (song,)).fetchone()
+            if not row:
+                return False
+            helper = self.db.execute(
+                "SELECT 1 FROM separation_helpers h WHERE h.revoked IS NULL AND h.last_seen>?"
+                " AND (h.party='*' OR h.party=?)"
+                " AND (h.available=1 OR EXISTS(SELECT 1 FROM separation_leases l"
+                " WHERE l.worker=h.id AND l.expires>?))"
+                " AND NOT EXISTS(SELECT 1 FROM separation_handoffs r WHERE r.song=? AND r.target='server' AND r.expires>?) LIMIT 1",
+                (now - 22000, row[0], now, song, now)).fetchone()
+            return helper is not None
+        except sqlite3.Error:
+            return False
 
     @contextmanager
     def transaction(self):
@@ -35,6 +62,8 @@ class Coordination:
             target = self.db.execute(
                 'SELECT target FROM separation_handoffs WHERE song=? AND expires>?', (song, now)).fetchone()
             if (target and target[0] != 'server') or (not target and job.get('deferCpuUntil', 0) > now):
+                return None
+            if self.external_helper_available(song, now):
                 return None
             run = str(uuid4())
             self.db.execute(

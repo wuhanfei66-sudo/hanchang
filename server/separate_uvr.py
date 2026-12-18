@@ -75,7 +75,7 @@ class MdxTransform:
         return output
 
 
-def infer_segment(wave, model, transform):
+def infer_segment(wave, model, transform, cache=None, advance=None):
     """UVR demix_base: zero padding, trimmed prediction, one model batch at a time."""
     length = wave.shape[1]
     padding = transform.generated - length % transform.generated
@@ -83,12 +83,17 @@ def infer_segment(wave, model, transform):
     output = np.empty((2, length), dtype=np.float32)
     for start in range(0, length + padding, transform.generated):
         window = padded[:, start:start + transform.chunk]
-        spectrum = transform.stft(window)
-        prediction = model.run(None, {'input': spectrum})[0]
-        signal = transform.istft(prediction)[:, transform.trim:-transform.trim]
+        def predict():
+            spectrum = transform.stft(window)
+            prediction = model.run(None, {'input': spectrum})[0]
+            return transform.istft(prediction)[:, transform.trim:-transform.trim]
+        signal = cache.evaluate(window, transform.generated, predict) if cache else predict()
         count = min(transform.generated, length - start)
         if count > 0:
             output[:, start:start + count] = signal[:, :count]
+        if advance:
+            advance(min(start + transform.generated, length))
+        del signal
     return output
 
 
@@ -190,6 +195,14 @@ def load_model(args):
     options.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_EXTENDED
     options.add_free_dimension_override_by_name('batch_size', 1)
     providers = [(provider, {'device_id': str(args.device)}), 'CPUExecutionProvider'] if use_gpu else [provider]
+    if not use_gpu and os.environ.get('HAN_UVR_LOW_MEMORY') == '1':
+        from uvr_tiles import Bounded, partitions
+        options.enable_mem_pattern = False
+        # Sessions own their weights. Release shape-construction buffers
+        # before opening audio. No input recording is stored by this helper.
+        chain = [ort.InferenceSession(raw, sess_options=options, providers=providers)
+                 for raw in partitions(model_path)]
+        return config, model_hash, config_path, Bounded(chain), provider
     model = ort.InferenceSession(str(model_path), sess_options=options, providers=providers)
     if model.get_providers()[0] != provider:
         raise ValueError('无法启动所选显卡')
@@ -222,6 +235,10 @@ def run(args):
     margin = min(int(effective['margin']), chunk)
     peak_vocal = 0.0
     inference_calls = 0
+    cache = None
+    if args.backend == 'cpu' and os.environ.get('HAN_UVR_LOW_MEMORY') == '1' and os.getenv('HAN_UVR_WORK_CACHE'):
+        from uvr_progress import WindowCache
+        cache = WindowCache(os.environ['HAN_UVR_WORK_CACHE'], digest(source), digest(config_path), model_hash)
     with tempfile.TemporaryDirectory(prefix='.uvr-', dir=output) as temporary:
         temp = Path(temporary)
         unreduced = temp / 'guide-unreduced.wav'
@@ -232,7 +249,11 @@ def run(args):
                 end = min(skip + chunk + margin, info.frames)
                 audio.seek(start)
                 wave = audio.read(end - start, dtype='float32', always_2d=True).T
-                vocals = infer_segment(wave, model, transform) * np.float32(effective['compensate'])
+                def advance(n):
+                    completed = min(start + n, skip + chunk, info.frames)
+                    print(json.dumps({'stage': 'separating', 'progress': min(0.9, 0.9 * completed / info.frames)}),
+                          file=sys.stderr, flush=True)
+                vocals = infer_segment(wave, model, transform, cache, advance if cache else None) * np.float32(effective['compensate'])
                 trim_start = 0 if skip == 0 else margin
                 trim_end = vocals.shape[1] if end == info.frames else vocals.shape[1] - margin
                 result = vocals[:, trim_start:trim_end]
@@ -261,8 +282,10 @@ def run(args):
                 remaining -= count
         print(json.dumps({'stage': 'backing', 'progress': 0.95}), file=sys.stderr, flush=True)
         peak_backing = make_backing(source, output / 'guide.wav', output / 'backing.wav', info.frames)
-    report = {'engine': 'UVR-5.4-MDX-Net', 'model_sha256': model_hash, 'profile_sha256': digest(profile), 'source_sha256': digest(source), 'effective': effective, 'runtime': {'provider': provider, 'chunk_seconds': chunk_seconds, 'legacy_low_memory_auto_chunk_seconds': 1, 'streaming_auto_adaptation': effective['chunks']=='Auto', 'margin_samples': margin, 'threads': args.threads, 'inference_calls': inference_calls, 'graph_optimization':'extended', 'memory_pattern':args.backend=='cpu', 'cpu_arena':False, 'batch':1}, 'sample_rate': RATE, 'channels': 2, 'frames': info.frames, 'duration': info.duration, 'sox_frames': reduced_info.frames, 'vocal_peak_before_pcm_clip': peak_vocal, 'backing_peak_before_pcm_clip': peak_backing, 'elapsed_seconds': round(time.monotonic() - started, 3), 'numeric_note': 'Same weights, FFT, compensation, margin and SoX settings; Auto uses 20-second streaming chunks. Lossless PCM16 stems.'}
+    report = {'engine': 'UVR-5.4-MDX-Net', 'model_sha256': model_hash, 'profile_sha256': digest(profile), 'source_sha256': digest(source), 'effective': effective, 'runtime': {'provider': provider, 'chunk_seconds': chunk_seconds, 'legacy_low_memory_auto_chunk_seconds': 1, 'streaming_auto_adaptation': effective['chunks']=='Auto', 'margin_samples': margin, 'threads': args.threads, 'inference_calls': inference_calls, 'graph_optimization':'extended', 'memory_pattern':args.backend=='cpu' and os.environ.get('HAN_UVR_LOW_MEMORY')!='1', 'bounded_cpu':args.backend=='cpu' and os.environ.get('HAN_UVR_LOW_MEMORY')=='1', 'cpu_arena':False, 'batch':1}, 'sample_rate': RATE, 'channels': 2, 'frames': info.frames, 'duration': info.duration, 'sox_frames': reduced_info.frames, 'vocal_peak_before_pcm_clip': peak_vocal, 'backing_peak_before_pcm_clip': peak_backing, 'elapsed_seconds': round(time.monotonic() - started, 3), 'numeric_note': 'Same weights, FFT, compensation, margin and SoX settings; Auto uses 20-second streaming chunks. Lossless PCM16 stems.'}
     (output / 'separation.json').write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding='utf-8')
+    if cache:
+        cache.clean()
     return report
 
 

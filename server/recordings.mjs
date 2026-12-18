@@ -12,10 +12,10 @@ import {installRecordingMedia} from './recording-media.mjs';
 const columns='p.id,p.party,p.user,p.song,p.status,p.started,p.ended,p.manifest,p.recording_deleted_at,p.semitones,u.name,u.avatar,s.title,s.duration,s.filename';
 const joined='FROM performances p JOIN users u ON u.id=p.user JOIN songs s ON s.id=p.song';
 const uuid=/^[a-f0-9-]{36}$/i;
-export function installRecordings(app,{store,dataDir}){
+export function installRecordings(app,{store,dataDir,deferExports=()=>false}){
  const running=new Map(),timers=new Map(),queue=[];
  let busy=false,closed=false;
- function schedule(id){
+ function schedule(id,delay=650){
   if(closed)return;
   clearTimeout(timers.get(id));
   timers.set(id,setTimeout(()=>{
@@ -32,9 +32,12 @@ export function installRecordings(app,{store,dataDir}){
     }
     const stat=fs.statfsSync(dataDir);
     if(stat.bavail*stat.bsize<3*1024**3||info.seconds>900)return;
-    prepare(p,true).catch(()=>{}); // foreground retry remains available
+    if(deferExports()){schedule(id,15000);return;}
+    prepare(p,true).catch(error=>{
+     if(error.deferred)schedule(id,15000);
+    }); // foreground retry remains available
    }catch{/* recording removed */}
-  },650).unref());
+  },delay).unref());
  }
  async function pump(){
   if(busy||closed||!queue.length)return;
@@ -68,8 +71,21 @@ export function installRecordings(app,{store,dataDir}){
   pump();
   return job;
  }
+ function deferred(){
+  return Object.assign(new Error('当前正在演唱或处理其他媒体，请稍后再试'),{status:409,deferred:true});
+ }
  async function render(p){
-  try{const input=masterInput(p);const text=await command(process.env.RECORDING_PYTHON||process.env.PYTHON||'python3',[fileURLToPath(new URL('./record_export.py',import.meta.url)),dataDir,JSON.stringify(input)],300000);return JSON.parse(text.trim().split('\n').at(-1));}catch(e){if(e.output?.trim())try{const result=JSON.parse(e.output.trim().split('\n').at(-1));throw Object.assign(new Error(result.error),{status:409});}catch(inner){if(inner.status)throw inner;}throw Object.assign(new Error('录音暂未准备好，请稍后重试'),{status:409});}
+  if(deferExports())throw deferred();
+  try{
+   const input=masterInput(p);
+   const text=await command(process.env.RECORDING_PYTHON||process.env.PYTHON||'python3',
+    [fileURLToPath(new URL('./record_export.py',import.meta.url)),dataDir,JSON.stringify(input)],300000);
+   return JSON.parse(text.trim().split('\n').at(-1));
+  }catch(e){
+   if(e.code===75)throw deferred();
+   if(e.output?.trim())try{const result=JSON.parse(e.output.trim().split('\n').at(-1));throw Object.assign(new Error(result.error),{status:409});}catch(inner){if(inner.status)throw inner;}
+   throw Object.assign(new Error('录音暂未准备好，请稍后重试'),{status:409});
+  }
  }
  async function file(req,res){
   const p=performance(req),info=summary(p);check(!recordingExpired(p),'录音已超过72小时保留期，无法下载',410);check(info.downloadable,p.ended?'这段演唱尚未收到人声':'演唱结束后即可下载',409);const folder=path.join(dataDir,'recordings',p.id),file=req.params.file;check(['mix.mp3','mix.flac','vocal-original.wav','vocal-aligned.flac','vocal-original.flac','backing.flac','vocal-original.pcm','timing.jsonl','manifest.json'].includes(file),'文件不存在',404);

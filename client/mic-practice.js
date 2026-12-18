@@ -26,7 +26,7 @@ const slider = ([key, label, min, max, step, value, unit]) => `<label><span>${la
 
 export function practiceMarkup() {
   return `<div class="stack mic-practice">
-    <p class="muted">说一句话或唱几秒。声音只保存在这个试麦页面。</p>
+    <p class="muted">说一句话或唱几秒，只有你自己能听到。</p>
     <canvas id="mic-wave" width="600" height="132" role="img" aria-label="麦克风波形"></canvas>
     <div id="mic-test-status" role="status">准备好后开始试麦</div>
     <button class="primary" type="button" data-practice="record">录一段试麦</button>
@@ -34,16 +34,19 @@ export function practiceMarkup() {
       <button class="secondary" type="button" data-practice="raw" disabled>听原声</button>
       <button class="secondary" type="button" data-practice="mix" disabled>听调音后</button>
     </div>
-    <div class="practice-controls">
-      <p class="muted">拖动参数后点「听调音后」，和原声对比。调音只作用于本次试听。</p>
-      <div class="presets">
-        <button class="secondary" type="button" data-practice="natural">自然</button>
-        <button class="secondary" type="button" data-practice="pop">流行</button>
-        <button class="secondary" type="button" data-practice="ballad">抒情</button>
+    <details class="practice-controls">
+      <summary>调音试听</summary>
+      <div class="stack">
+        <p class="muted">调好后点「听调音后」，只作用于这次试听。</p>
+        <div class="presets">
+          <button class="secondary" type="button" data-practice="natural">自然</button>
+          <button class="secondary" type="button" data-practice="pop">流行</button>
+          <button class="secondary" type="button" data-practice="ballad">抒情</button>
+        </div>
+        <div class="sliders">${groups[0][1].map(slider).join('')}</div>
+        <details><summary>${groups[1][0]}</summary><div class="sliders">${groups[1][1].map(slider).join('')}</div></details>
       </div>
-      <div class="sliders">${groups[0][1].map(slider).join('')}</div>
-      <details><summary>${groups[1][0]}</summary><div class="sliders">${groups[1][1].map(slider).join('')}</div></details>
-    </div>
+    </details>
   </div>`;
 }
 
@@ -125,12 +128,13 @@ export function attachPractice(root, engine) {
 
   function draw(analyser) {
     const live = analyser ? new Float32Array(analyser.fftSize) : null;
+    const stroke = getComputedStyle(canvas).color;
     const tick = () => {
       if (!running || closed) return;
       if(live)analyser.getFloatTimeDomainData(live);
       const data=live||samples.at(-1)||[0,0];
       plot.clearRect(0, 0, canvas.width, canvas.height);
-      plot.strokeStyle = '#ae849e';
+      plot.strokeStyle = stroke;
       plot.lineWidth = 2;
       plot.beginPath();
       for (let i = 0; i < data.length; i++) {

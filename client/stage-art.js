@@ -79,13 +79,13 @@ export const stageArt = `<svg class="stage-art" viewBox="0 0 360 142" aria-hidde
   <g stroke="var(--wave)" stroke-width="5">
     ${[4,12,21,13,32,47,30,20,37,24,12,4].map((h,i)=>`<path d="M${i*9+11} ${70-h/2}v${h} M${349-i*9} ${70-h/2}v${h}"/>`).join('')}
   </g>
-  ${star(121,35,.63,'#ffad54')}${star(238,107,.55,'#ffab54')}${note(116,110,-15,.54,'#ff7372')}${note(237,44,14,.6,'#ff7372')}
-  <g stroke="#421b42" stroke-width="4.5" transform="rotate(16 180 73)">
+  ${star(121,35,.63,'#ffad54')}${star(238,107,.55,'#ffab54')}${note(116,110,-15,.54,'var(--brand)')}${note(237,44,14,.6,'var(--brand)')}
+  <g stroke="#3b2118" stroke-width="4.5" transform="rotate(16 180 73)">
     <rect x="169" y="94" width="22" height="24" rx="7" fill="#fff3d7"/>
-    <rect x="151" y="113" width="58" height="12" rx="6" fill="#ff8c72"/>
+    <rect x="151" y="113" width="58" height="12" rx="6" fill="var(--brand)"/>
     <path d="M139 62v4a41 41 0 0 0 82 0v-4" fill="none" stroke-width="10"/>
     <path d="M139 62v4a41 41 0 0 0 82 0v-4" fill="none" stroke="#ffb35e" stroke-width="3"/>
-    <rect x="151" y="13" width="58" height="81" rx="29" fill="#ff706e"/>
+    <rect x="151" y="13" width="58" height="81" rx="29" fill="var(--brand)"/>
     <path d="M160 39q2-14 14-16" fill="none" stroke="#ffc091"/>
     <path d="M153 44h12m30 0h12m-54 10h9m36 0h9"/>
     <path d="M167 65h3m20 0h3m-17 6q4 6 8 0" fill="none" stroke-width="4"/>

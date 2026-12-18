@@ -1,10 +1,79 @@
-.home-card .home-tabs{grid-template-columns:repeat(3,minmax(0,1fr))}
-.home-card .home-tabs button{padding-inline:3px;white-space:nowrap}
-#open-rooms .row,.directory-room,.directory-room b{display:flex;align-items:center;justify-content:space-between}
-.directory-room{gap:10px;background:var(--surface);border:1px solid var(--line);border-radius:17px;width:100%;text-align:left;padding:14px;margin-block:8px}
-.directory-room>span{min-width:0;overflow-wrap:anywhere}
-.directory-room b{flex-shrink:0;color:var(--accent);font-size:13px}
-.directory-room small{display:block;color:var(--muted);line-height:1.45;margin-top:4px}
-.online-stack{display:grid;justify-items:center;line-height:1.2}
-#network-rtt{font-size:10px;font-variant-numeric:tabular-nums;white-space:nowrap}
-@media(max-width:430px){.home-card .home-tabs svg{display:none}.home-card .home-tabs button{font-size:13px}}
+/* After the singing: recordings, downloads, MV and the jobs that make them. */
+.tabs {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 4px;
+  margin-bottom: 16px;
+  padding: 4px;
+  border-radius: var(--radius-m);
+  background: var(--wash);
+}
+.tabs button { min-height: 36px; border-radius: calc(var(--radius-m) - 4px); color: var(--muted); font-size: 14px; font-weight: 500; }
+.tabs button[aria-selected="true"] { background: var(--surface); color: var(--ink); font-weight: 600; box-shadow: 0 1px 3px #0000001f; }
+.version-strip {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+  padding-top: 16px;
+  color: var(--muted);
+  font-size: 12px;
+}
+.package-download { justify-content: space-between; min-height: 52px; text-align: left; }
+.package-download span:first-child { display: inline-flex; align-items: center; gap: 10px; }
+.package-download span:last-child { white-space: nowrap; font-weight: 400; }
+
+.record-filters { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.record-filters input { flex: 1.4 1 0; }
+.record-filters select { flex: 1 1 0; }
+.record-summary { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 32px; color: var(--muted); font-size: 13px; }
+.record-summary .quiet { min-height: 32px; font-size: 13px; }
+.record-card { padding-block: 16px; border-top: 1px solid var(--line); overflow-wrap: anywhere; }
+.record-card > strong { display: block; font-size: 16px; font-weight: 600; }
+.record-meta { color: var(--muted); font-size: 13px; line-height: 1.6; }
+.record-buttons { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 8px; margin-top: 12px; }
+.record-buttons button { min-height: 40px; padding: 4px 14px; font-size: 14px; }
+.record-more { flex: 1 1 96px; min-width: 0; }
+.record-more summary { justify-content: center; width: fit-content; min-height: 40px; padding: 0 12px; border-radius: var(--radius-m); color: var(--muted); font-size: 14px; font-weight: 500; }
+.record-more summary::after { margin-left: 2px; }
+.record-more[open] { flex-basis: 100%; }
+.record-more > div { display: flex; flex-wrap: wrap; gap: 8px; padding-top: 8px; }
+.record-pager { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding-top: 12px; color: var(--muted); font-size: 13px; }
+.record-empty { padding: 32px 12px; color: var(--muted); text-align: center; }
+
+.record-preview { font-size: 14px; }
+.record-preview:empty, #movie-versions:empty { display: none; }
+.record-preview :is(video, audio) { display: block; width: 100%; max-width: 100%; margin-top: 12px; }
+.record-preview video { max-height: 54dvh; border-radius: var(--radius-m); background: #000; }
+.record-preview-layer [aria-label="试听音轨"] { display: flex; flex-wrap: nowrap; gap: 6px; }
+.record-preview-layer [aria-label="试听音轨"] button { flex: 1 0 auto; }
+#movie-versions:not(:empty) { margin-top: 18px; padding-top: 18px; border-top: 1px solid var(--line); }
+
+/* Local compute and separation helpers reuse the recording row. */
+#compute-tasks, #separation-helper-content { gap: 0; }
+#compute-tasks > strong, #separation-helper-content > strong { margin-top: 16px; }
+:is(#compute-tasks, #separation-helper-content) > :is(.row, p, label, .notice, a) { margin-top: 12px; }
+.record-card.row { flex-wrap: wrap; }
+.record-card.row > strong, .helper-job strong { flex: 1 1 190px; min-width: 0; }
+.helper-job { display: grid; gap: 6px; }
+#compute-progress { color: var(--good); }
+
+/* MV editor frame. The editor's own controls are in mv-studio.css. */
+.record-mv-layer .mv-studio-preview canvas { box-shadow: 0 1px 4px #0000001f; }
+.record-mv-layer .mv-studio-controls fieldset { min-width: 0; margin: 0; padding: 6px 12px; border: 1px solid var(--line-strong); border-radius: var(--radius-m); }
+.mv-studio-controls fieldset legend { padding-inline: 6px; color: var(--muted); font-size: 13px; }
+.record-mv-layer .mv-element-options { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 2px 8px; }
+.record-mv-layer .mv-element-options label { min-height: 40px; }
+.record-mv-layer .mv-colors { gap: 8px; }
+.record-mv-layer .mv-colors input { height: 44px; }
+.record-mv-layer .mv-ratio-fields > span { padding-bottom: 10px; }
+
+@media (hover: hover) {
+  .record-more summary:hover { background: var(--wash); color: var(--ink); }
+}
+@media (max-width: 480px) {
+  .record-filters { flex-wrap: wrap; }
+  .record-filters input { flex: 1 1 0; }
+  .record-filters select { flex: 1 1 100%; order: 1; }
+}

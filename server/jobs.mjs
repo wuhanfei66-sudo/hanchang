@@ -3,7 +3,9 @@ import {aiSettings} from './ai-config.mjs';
 import {temporarySeparationError,recoveryPlan} from './song-recovery.mjs';
 import {alignWithRecovery,alignmentDetail,lyricQuality,mergeAlignment} from './lyric-alignment.mjs';
 import {ensureLyricTiming,finishImportedLyrics,importedLyricDetail,recognitionRows,needsLrcWords} from './lyric-timing.mjs';
+import {createLyricLookup,readEmbeddedTags,embeddedLyrics,titleBeforeArtist} from './lyric-lookup.mjs';
 import {spawn} from 'node:child_process';
+import {setPriority} from 'node:os';
 import fs from 'node:fs';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
@@ -11,22 +13,45 @@ import {lookup} from 'node:dns/promises';
 import {createHash} from 'node:crypto';
 import {check} from './store.mjs';
 import {deepseekReviewKey,reviewLyricsWithDeepSeek} from './deepseek-lyric-review.mjs';
+import {MAIN_PRIORITY_FILE,syncMainMediaPriority} from './media-priority.mjs';
 
-export function command(exe,args,timeout=300000,env=process.env){return new Promise((resolve,reject)=>{const child=spawn(exe,args,{env,stdio:['ignore','pipe','pipe']});let out='',err='';child.stdout.on('data',b=>{if(out.length<2e6)out+=b;});child.stderr.on('data',b=>{if(err.length<16000)err+=b;});const timer=setTimeout(()=>child.kill('SIGKILL'),timeout);child.once('error',e=>{clearTimeout(timer);reject(e);});child.once('close',code=>{clearTimeout(timer);code===0?resolve(out):reject(Object.assign(new Error(err||'处理失败'),{output:out,code}));});});}
+export function command(exe,args,timeout=300000,env=process.env){return new Promise((resolve,reject)=>{const child=spawn(exe,args,{env,stdio:['ignore','pipe','pipe']});
+ // A conversion that is already running when the room gets busy should
+ // yield CPU to realtime audio. Priority is best effort, not a dependency.
+ if(process.platform==='linux' && env.HAN_DEFER_EXPORTS==='1' && exe==='ffmpeg' && child.pid){
+  try{setPriority(child.pid,10);}catch{/* process exited or priority unavailable */}
+ }
+ let out='',err='';child.stdout.on('data',b=>{if(out.length<2e6)out+=b;});child.stderr.on('data',b=>{if(err.length<16000)err+=b;});const timer=setTimeout(()=>child.kill('SIGKILL'),timeout);child.once('error',e=>{clearTimeout(timer);reject(e);});child.once('close',code=>{clearTimeout(timer);code===0?resolve(out):reject(Object.assign(new Error(err||'处理失败'),{output:out,code}));});});}
 export async function safeEndpoint(endpoint){const u=new URL(endpoint);check(u.protocol==='https:'&&!u.username&&!u.password&&!u.port,'AI地址需要使用标准HTTPS');const addresses=await lookup(u.hostname,{all:true});check(addresses.length&&addresses.every(({address:a})=>!(/^(127\.|10\.|192\.168\.|169\.254\.|172\.(1[6-9]|2\d|3[01])\.|0\.|::|fc|fd|fe80|::ffff:)/i.test(a))),'AI地址不能指向内网');return u;}
 export async function fileHash(file){const digest=createHash('sha256');for await(const block of fs.createReadStream(file))digest.update(block);return digest.digest('hex');}
 export function readJob(file){try{return JSON.parse(fs.readFileSync(file,'utf8'));}catch{return null;}}
 export function writeJob(file,value){fs.mkdirSync(path.dirname(file),{recursive:true,mode:0o700});const tmp=file+'.next-'+process.pid;fs.writeFileSync(tmp,JSON.stringify(value),{mode:0o600});fs.renameSync(tmp,file);}
 export class Jobs{
- constructor(store,dir,onChange,helpers){
+ constructor(store,dir,onChange,helpers,deferHeavy=()=>false){
   this.store=store;this.dir=dir;this.onChange=onChange;this.running=false;this.closed=false;
   this.helpers=helpers;
+  this.deferHeavy=deferHeavy;
   this.shutdown=new AbortController();
-  this.timer=setInterval(()=>this.pump().catch(error=>console.error('歌曲后台任务:',error.message)),2000);
+  this.lookupLyrics=createLyricLookup();
+  this.syncPriority();
+  this.timer=setInterval(()=>{
+   this.syncPriority();
+   this.pump().catch(error=>console.error('歌曲后台任务:',error.message));
+  },2000);
   this.timer.unref();
  }
+ syncPriority(){
+  if(typeof this.store?.all!=='function')return false;
+  try{return syncMainMediaPriority(this.store,this.dir);}
+  catch(error){console.warn('主媒体优先级:',error.code||error.name);return false;}
+ }
  isActive(id){return !this.store.get?.('SELECT deleted_at FROM songs WHERE id=?',id)?.deleted_at;}
- status(s,detail){if(this.closed||!this.isActive(s.id))return;this.store.run('UPDATE songs SET detail=? WHERE id=? AND deleted_at IS NULL',detail,s.id);this.onChange(s.party);}
+ status(s,detail){
+  if(this.closed)return;
+  // Repeated worker progress must not invalidate the catalogue for every room.
+  const result=this.store.run('UPDATE songs SET detail=? WHERE id=? AND deleted_at IS NULL AND detail IS NOT ?',detail,s.id,detail);
+  if(result.changes)this.onChange(s.party);
+ }
  async convert(input,folder,extra=[]){const output=await command(process.env.PYTHON||'python3',[fileURLToPath(new URL('./convert.py',import.meta.url)),input,folder,...extra],300000,{...process.env,HAN_MEDIA_DIR:this.dir});return JSON.parse(output.trim().split('\n').at(-1));}
  localWorkerOnline(spool, maxAge){
   const heartbeat=readJob(path.join(spool,'worker.json'));
@@ -85,7 +110,36 @@ export class Jobs{
   this.store.run('UPDATE songs SET guide_ready=1,reference=? WHERE id=? AND deleted_at IS NULL',input,s.id);
   return {...meta,sha256:job.sourceSha256};
  }
- async pump(){if(this.running||this.closed)return;
+ // Do not let a long transcription request drain the desktop's work queue.
+ // Keep at most two unclaimed inputs per eligible party, with a global cap.
+ nextHelperInput(){
+  if(!this.helpers?.online || this.closed || this.deferHeavy())return null;
+  const count=this.store.get("SELECT count(*) n FROM songs WHERE status='separating' AND deleted_at IS NULL");
+  if(count.n>=6)return null;
+  const pools=this.store.all("SELECT party,MIN(created) oldest FROM songs WHERE deleted_at IS NULL AND source_mode='original' AND status='queued' AND retry_at<=? GROUP BY party ORDER BY oldest",Date.now());
+  for(const {party} of pools){
+   if(!this.helpers.online(party))continue;
+   const prepared=this.store.all("SELECT id FROM songs WHERE party=? AND status='separating' AND deleted_at IS NULL",party);
+   const pending=prepared.filter(({id})=>{
+    const job=readJob(path.join(this.dir,'uvr-jobs',id+'.json'));
+    return job?.state==='queued'&&!this.helpers.ownsJob?.(id);
+   });
+   if(pending.length>=2)continue;
+   const song=this.store.get("SELECT * FROM songs WHERE party=? AND deleted_at IS NULL AND source_mode='original' AND status='queued' AND retry_at<=? ORDER BY created,id LIMIT 1",party,Date.now());
+   if(song)return song;
+  }
+  return null;
+ }
+ async pump(){
+  if(this.closed||this.preparing)return;
+  // Only the lyrics lane can overlap a prepare operation. No second
+  // recognizer, key import, finish conversion, or duplicate claim.
+  if(this.running&&!this.aligning)return;
+  if(!this.deferHeavy()){
+   const next=this.nextHelperInput();
+   if(next){await this.processSong(next,null,true);return;}
+  }
+  if(this.running)return;
   const separating=this.store.all("SELECT * FROM songs WHERE status='separating' AND deleted_at IS NULL ORDER BY created");
   for(const s of separating){
    if(s.retry_at>Date.now())continue;
@@ -93,35 +147,45 @@ export class Jobs{
    let detail;
    try{detail=this.separationState(s,job);}
    catch(error){this.failSong(s,error);this.onChange(s.party);continue;}
-   if(detail==='ready'){await this.processSong(s,job);return;}
+   // Keep observing running workers and terminal errors even while conversion
+   // of completed tracks is deferred. Recheck after callbacks can start a song.
+   if(detail==='ready'){
+    if(this.deferHeavy())continue;
+    await this.processSong(s,job);return;
+   }
    if(detail==='cancelled'){
     if(this.isActive(s.id)){this.failSong(s,temporarySeparationError('分离任务已中止'));this.onChange(s.party);}
    }else if(s.detail!==detail){this.status(s,detail);}
   }
+  // Leave queued rows and retry budgets untouched until the room is idle.
+  // The process-level media lock still handles contention after this check.
+  if(this.deferHeavy())return;
   const pending=this.store.get("SELECT id,party FROM songs WHERE status='aligning' AND retry_at>0 AND retry_at<=? AND deleted_at IS NULL ORDER BY retry_at LIMIT 1",Date.now());
   if(pending){
-   this.running=true;
+   this.running=this.aligning=true;
    const forceKey='alignment-force:'+pending.id;
    try{
     await this.align(pending.id,{retry:!!this.store.setting(forceKey,false)});
     if(!this.closed&&this.store.get('SELECT status FROM songs WHERE id=?',pending.id)?.status!=='aligning')this.store.set(forceKey,false);
    }catch(error){
     if(!this.closed)this.rescheduleAlignment(pending.id,error);
-   }finally{this.running=false;if(!this.closed)this.onChange(pending.party);}
+   }finally{this.running=this.aligning=false;if(!this.closed)this.onChange(pending.party);}
    return;
   }
   const s=this.store.get("SELECT * FROM songs WHERE status='queued' AND deleted_at IS NULL AND retry_at<=? AND (source_mode IS NOT 'original' OR ?<4) ORDER BY created LIMIT 1",Date.now(),separating.length);
   if(s)await this.processSong(s);
  }
- async processSong(s,job){
-  this.running=true;
-  if(!job){
-   this.store.run("UPDATE songs SET status='processing',detail='正在转换',retry_at=0 WHERE id=? AND deleted_at IS NULL",s.id);
-   this.onChange(s.party);
-  }
+ async processSong(s,job,prefetch=false){
+  const flag=prefetch?'preparing':'running';
+  this[flag]=true;
   try{
+   if(!job){
+    const claim=this.store.run("UPDATE songs SET status='processing',detail='正在转换',retry_at=0 WHERE id=? AND status='queued' AND deleted_at IS NULL",s.id);
+    if(claim?.changes===0)return;
+    this.onChange(s.party);
+   }
    const folder=path.join(this.dir,'songs',s.id);
-   let meta;
+   let meta,sourceTags;const labels={};
    if(job){meta=await this.finishSeparation(s,folder,job);}
    else{
     const key=fs.readdirSync(folder).filter(n=>n.startsWith('key.')).sort((a,b)=>fs.statSync(path.join(folder,b)).mtimeMs-fs.statSync(path.join(folder,a)).mtimeMs)[0];
@@ -131,6 +195,11 @@ export class Jobs{
      if(prepared&&!this.closed&&this.isActive(s.id))
       this.store.run("UPDATE songs SET status='separating',detail='正在等待分离' WHERE id=? AND deleted_at IS NULL",s.id);
      return;
+    }
+    // Older uploads can share a filename with the transcoder output, which drops metadata.
+    if(!s.lyrics&&s.original&&/^backing\.(flac|m4a)$/i.test(path.basename(s.original))){
+     sourceTags=await readEmbeddedTags(s.original,this.shutdown.signal,labels);
+     if(this.closed||!this.isActive(s.id))return;
     }
     meta=await this.convert(s.original,folder,keyArgs);
    }
@@ -145,6 +214,40 @@ export class Jobs{
      enhance?'aligning':'ready',enhance?'等待补齐逐字时间':importedLyricDetail(timed),meta.duration,meta.sha256,JSON.stringify(timed),enhance?Date.now():0,s.id);
     return;
    }
+   if(!s.lyrics&&Array.isArray(rows)&&!rows.length){
+    const decoded=path.join(folder,'decoded.audio');
+    const source=fs.existsSync(decoded)?decoded:s.original;
+    sourceTags??=source&&fs.existsSync(source)?await readEmbeddedTags(source,this.shutdown.signal,labels):[];
+    let found=embeddedLyrics(sourceTags,meta.duration);
+    if(this.closed||!this.isActive(s.id))return;
+    let detail='暂无歌词，可手动导入';
+    if(!found&&s.auto_lyrics===1&&process.env.HAN_LYRICS_LOOKUP!=='0'){
+     this.status(s,'正在查找歌词');
+     detail='未找到匹配歌词，可手动导入';
+     try{
+      const titleFirst=titleBeforeArtist(s.title,s.artist,labels);
+      found=await this.lookupLyrics({title:s.title,artist:s.artist,duration:meta.duration,titleFirst},this.shutdown.signal);
+     }catch{detail='歌词服务暂不可用，可手动导入';}
+    }
+    if(this.closed)return;
+    // Text-only auto matches can use local vocal energy. Searching by
+    // title alone never opts someone into a new paid upload of audio.
+    if(found?.lyrics && found.timed?.length && found.timed.every(row=>row.estimated&&!row.manual&&row.timingSource!=='lrc') && !this.deferHeavy()){
+     try{
+      const ref=job?{...s,guide_ready:1,reference:path.join(folder,'separation-source.wav')}:s;
+      const activity=await this.lyricActivity(ref);
+      if(activity){
+       found.timed=ensureLyricTiming(recognitionRows(found.timed),meta.duration,{activity});
+       found.detail='已匹配歌词，按人声活动估算时间';
+      }
+     }catch{/* A usable audio file must survive an unavailable analyser. */}
+    }
+    if(this.closed)return;
+    // A failed search must never fail the playable audio or start a paid ASR job.
+    this.store.run("UPDATE songs SET status='ready',detail=?,duration=?,sha256=?,lyrics=?,timed=?,processing_retries=0,alignment_retries=0,retry_at=0 WHERE id=? AND deleted_at IS NULL AND status IN ('processing','separating') AND lyrics IS ? AND timed IS ?",
+     found?.detail||detail,meta.duration,meta.sha256,found?.lyrics||'',JSON.stringify(found?.timed||[]),s.id,s.lyrics,s.timed);
+    return;
+   }
    this.store.run("UPDATE songs SET status=?,detail=?,duration=?,sha256=?,processing_retries=0,alignment_retries=0,retry_at=? WHERE id=? AND deleted_at IS NULL",
     s.lyrics?'aligning':'ready',s.lyrics?'等待自动对齐歌词':'',meta.duration,meta.sha256,s.lyrics?Date.now():0,s.id);}
   catch(error){
@@ -154,7 +257,7 @@ export class Jobs{
       job?'separating':'queued','演唱或后台任务进行中，稍后自动转码',Date.now()+12000,s.id);
    }else this.failSong(s,error);
   }
-  finally{this.running=false;if(!this.closed)this.onChange(s.party);}
+  finally{this[flag]=false;if(!this.closed)this.onChange(s.party);}
  }
  failSong(s,e){
    if(this.closed||!this.isActive(s.id))return;
@@ -282,5 +385,5 @@ export class Jobs{
    if(!this.closed)this.onChange(s.party);
   }
  }
- close(){this.closed=true;this.shutdown.abort();clearInterval(this.timer);}
+ close(){this.closed=true;this.shutdown.abort();clearInterval(this.timer);try{fs.rmSync(path.join(this.dir,MAIN_PRIORITY_FILE),{force:true});}catch{}}
 }

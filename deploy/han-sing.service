@@ -9,6 +9,8 @@ User=han-sing
 Group=han-sing
 WorkingDirectory=/opt/han-sing/current
 Environment=NODE_ENV=production
+Environment=HAN_DEFER_EXPORTS=1
+Environment=HAN_PROGRAMME_KBPS=320
 Environment=HOST=127.0.0.1
 Environment=PORT=3220
 Environment=DATA_DIR=/var/lib/han-sing

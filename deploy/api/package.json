@@ -1,0 +1,14 @@
+{
+  "name": "han-sing-api",
+  "version": "0.1.25",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "start": "node server/index.mjs"
+  },
+  "dependencies": {
+    "busboy": "1.6.0",
+    "express": "5.1.0",
+    "ws": "8.18.3"
+  }
+}

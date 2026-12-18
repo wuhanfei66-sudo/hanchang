@@ -94,8 +94,23 @@ export class SeparationHelpers {
   return this.get("SELECT * FROM separation_leases WHERE song=? AND (worker='server' OR expires>?)", song, Date.now());
  }
  online(party) {
-  return !!this.get("SELECT 1 FROM separation_helpers WHERE revoked IS NULL AND available=1 AND config=? AND last_seen>? AND (party='*' OR party=?)",
-    this.configHash, Date.now() - ONLINE_MS, party);
+  // The Windows app requests a new one-song token on each iteration.
+  // A token alone proves nothing. Only a current, heartbeating lease counts.
+  const now=Date.now();
+  return !!this.get("SELECT 1 FROM separation_helpers h WHERE h.revoked IS NULL AND h.config=? AND h.last_seen>? "+
+    "AND (h.party='*' OR h.party=?) AND (h.available=1 OR EXISTS "+
+    "(SELECT 1 FROM separation_leases l WHERE l.worker=h.id AND l.expires>?)) LIMIT 1",
+    this.configHash,now-ONLINE_MS,party,now);
+ }
+ desktopTask(song) {
+  const worker=this.ownsJob(song.id)?.worker;
+  const assigned=worker==='server'?'server':worker?'device':null;
+  if(assigned==='device')return {...song,assigned,claimable:false};
+  const job=song.status==='separating'?readJob(this.jobFile(song.id)):null;
+  const ready=job?.song===song.id && (job.state==='queued'||(assigned==='server'&&job.state==='running'));
+  const reserved=ready&&this.get('SELECT 1 FROM separation_handoffs WHERE song=? AND expires>?',song.id,Date.now());
+  const claimable=!!(ready&&!reserved);
+  return {...song,assigned,claimable,finishing:job?.state==='ready'};
  }
  progress(song) {
   const lease = this.ownsJob(song);

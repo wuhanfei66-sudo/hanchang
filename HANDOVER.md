@@ -1,5 +1,7 @@
 # 接手说明
 
+现在的在线版为 0.1.25。请先核对 [本版变化和部署差异](docs/0.1.25.md)。以下安装包及历史验收信息沿用原始记录。
+
 ## 从哪里改起
 
 界面从 client/app.js、client/index.html 开始，收听与话筒在 audio.js、microphone.js、live-listener.js 和 playout-clock.js。服务入口是 server/index.mjs，房间状态在 store.mjs、room-directory.mjs 和 room-idle.mjs。先理解 HTTP 进房、WebSocket 持续更新、原声补传三个环节。音频引擎和 Opus 编码在 audio.mjs、opus_worker.py，录音设置在 recordings.mjs，导出在 record_master.py。数据库由 Store 启动时建立。服务端目录内的辅助程序、字典、SQL 和许可文件要一并保留。

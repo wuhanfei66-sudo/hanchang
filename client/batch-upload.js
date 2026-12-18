@@ -4,6 +4,21 @@ const audioExtensions = new Set('mp3 flac wav wave m4a m4b aac alac ogg oga opus
 const lyricsExtensions = ['lrc', 'alrc', 'irc', 'txt'];
 const normalized = text => text.normalize('NFC').toLowerCase();
 
+export const uploadModeOptions = '<option value="backing" selected>直接播放歌曲或伴奏</option><option value="original">从原唱分离伴奏（需另配分离服务）</option>';
+
+// The server chooses its processing path from the uploaded file field.
+// Require an explicit choice before queuing a separation job.
+export function setUploadSource(data, mode, file) {
+  const source = mode === 'original' ? 'original' : 'backing';
+  const reference = source === 'backing' ? data.get('reference') : null;
+  if (!file?.size) throw new Error(source === 'backing' ? '请选择非空的歌曲或伴奏文件' : '请选择非空的原唱文件');
+  if (file.size > 300 * 1024 * 1024 || reference?.size > 300 * 1024 * 1024) throw new Error('单文件不能超过300MB');
+  if (!reference?.size) data.delete('reference');
+  data.delete(source === 'backing' ? 'original' : 'backing');
+  data.set('source_mode', source);
+  data.set(source, file);
+}
+
 export function batchTracks(files) {
   const entries = [...files].map(file => {
     const path = file.webkitRelativePath || file.name;
@@ -32,6 +47,7 @@ export function attachBatchUpload(body, send) {
   const picker = body.querySelector('[data-batch-folder]'), mode = body.querySelector('[data-batch-mode]');
   const stop = body.querySelector('[data-batch-stop]'), list = body.querySelector('[data-batch-list]');
   const summary = body.querySelector('[data-batch-summary]'), completed = new Set();
+  const lookup = body.querySelector('[name="autoLyrics"]');
   let stopped = false;
   stop.addEventListener('click', () => {
     stopped = true;
@@ -56,6 +72,7 @@ export function attachBatchUpload(body, send) {
     });
     list.append(...rows.map(item => item.row));
     picker.disabled = mode.disabled = true;
+    if (lookup) lookup.disabled = true;
     stop.hidden = false;
     stop.disabled = false;
     stopped = false;
@@ -66,7 +83,7 @@ export function attachBatchUpload(body, send) {
     try {
       for (const [index, track] of tracks.entries()) {
         if (!active()) break;
-        const {title,status} = rows[index], unique = JSON.stringify([track.path,track.file.size,track.file.lastModified]);
+        const {title,status} = rows[index], unique = JSON.stringify([mode.value,track.path,track.file.size,track.file.lastModified]);
         if (completed.has(unique)) {
           status.textContent = '本次已上传';
           skipped++;
@@ -74,7 +91,8 @@ export function attachBatchUpload(body, send) {
           continue;
         }
         try {
-          if (!track.file.size || track.file.size > 300*1024*1024) throw new Error('音频为空或超过 300 MB');
+          const data = new FormData();
+          setUploadSource(data, mode.value, track.file);
           let lyrics = '', lyricError = '';
           if (track.lyric) {
             try { lyrics = (await readLyricFile(track.lyric)).text; }
@@ -83,10 +101,9 @@ export function attachBatchUpload(body, send) {
           if (!active()) break;
           const taggedTitle = /^\[ti\s*:\s*([^\]\r\n]+)\]/im.exec(lyrics)?.[1].trim();
           title.textContent = taggedTitle || track.stem;
-          const data = new FormData();
           data.set('title', title.textContent.slice(0,80));
-          data.set(mode.value, track.file);
           data.set('lyrics', lyrics);
+          data.set('autoLyrics', lookup?.checked && !lyrics ? '1' : '0');
           status.textContent = '上传中';
           try { await send(data); }
           catch (error) {
@@ -113,6 +130,7 @@ export function attachBatchUpload(body, send) {
       for (const {status} of rows) if (/^待上传|^已达上传频率/.test(status.textContent)) status.textContent = '未上传';
       update();
       picker.disabled = mode.disabled = false;
+      if (lookup) lookup.disabled = false;
       stop.hidden = true;
     }
   });

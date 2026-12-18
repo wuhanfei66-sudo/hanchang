@@ -40,10 +40,13 @@ export function bindNavigation(root) {
       return;
     }
     if (event.target.id === 'nickname' && event.key === 'Enter') {
-      event.preventDefault();
-      const field = root.querySelector('.home-card form:not([hidden]) input');
-      if (event.target.reportValidity()) field?.focus();
-      return;
+      // With no invite code yet, Enter moves on to it; otherwise the form submits.
+      const code = event.target.form?.elements.namedItem('code');
+      if (code && !code.value.trim() && event.target.reportValidity()) {
+        event.preventDefault();
+        code.focus();
+        return;
+      }
     }
     if (event.target.matches('[role=tab]') && ['ArrowRight','ArrowLeft','Home','End'].includes(event.key)) {
       event.preventDefault();
@@ -63,10 +66,9 @@ export function bindNavigation(root) {
     else if (!event.shiftKey && event.target === items.at(-1)) {event.preventDefault(); items[0].focus();}
   });
   root.addEventListener('click', event => {
-    // Let the whole track row select a song, except for embedded actions and labels.
+    // Let the whole track row pick its song, except for embedded actions.
     if (event.target.closest('button,label,input,a,select')) return;
-    const radio = event.target.closest('.song-item')?.querySelector('input[name=song-choice]');
-    if (radio) radio.click();
+    event.target.closest('.song-item')?.querySelector('button.song-main')?.click();
   });
   return {
     home() {tabs(root);},

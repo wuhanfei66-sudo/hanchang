@@ -1,21 +1,12 @@
 const steps = [
-  {title: '房间和在线人数', at: '.topbar', text: '顶部显示聚会名称和在线人数。右上角的下载可以找歌会录音，网页也能下载安装包。'},
-  {title: '主持人和舞台', at: '.stage-head', text: '开唱后，歌名和歌手会显示在上方。合唱时，每句歌词左边会标明谁来唱。'},
-  {title: '歌词和进度', at: '#lyrics, .stage-tools [data-action=monitor]', text: '演唱时歌词会跟着伴奏走。没有时间标记的歌词可以手动滑动。在「收听」里能调整歌词行数。'},
-  {title: '选歌和排麦', at: '.desktop-join button, .stage-actions [data-action=pick-songs], [data-room-queue], .queue-dock', text: '选一首歌，确认升降调。空麦时直接上麦，有人唱时自动排队。点「排麦」看顺序。'},
-  {title: '查看房间成员', at: '.online-pill', text: '点顶部在线人数查看成员。主持人能管理排麦，管理员还能任命主持人。'},
-  {title: '房间设置', at: '.stage-tools [data-action=menu]', text: '在「设置」里可换头像、保存身份和调整个人收听。管理员也在这里配置歌词识别和结束聚会。'},
-  {title: '自己的收听', at: '.stage-tools [data-action=monitor]', text: '点「收听」调整自己的音量、切换麦克风或试麦。这里的设置只对你生效。'},
-  {title: '试麦和回放', at: '[data-practice=record]', text: '点击「录一段试麦」，说几秒话或唱一句。停止后会回放，确认收得到声音。', panel: 'mictest'},
-  {title: '用自己的声音试调音', at: '.practice-controls', text: '切换预设，或者拖动人声、伴奏、混响和降噪。点「听调音后」对比原声。主持人和管理员可在舞台旁的「调音」里把调整应用到观众听到的声音。', panel: 'mictest'},
-  {title: '长按说话', at: '#mic-button', text: '准备和暂停时已静音，按住临时发言，松开就停。开唱后全房可听并自动录音，点话筒即可静音。主持人可在「收听」里主动开麦。'},
-  {title: '送礼喝彩', at: '.dock [data-action=gift]', text: '点「送礼喝彩」，给正在唱或已经唱完的朋友送礼。每场有 1000 憨币，礼物会匿名显示。'},
-  {title: '发消息和表情包', at: '.inline-chat-form, .dock [data-action=chat]', text: '电脑空闲时可在右侧直接输入。也可以点「聊天」打开输入栏，发送文字或表情包。'},
+  {title: '点歌', at: '.stage [data-action=pick-songs], [data-room-queue], .queue-dock', text: '选一首歌就能上麦，有人在唱时自动排队。'},
+  {title: '话筒', at: '#mic-button', text: '临时发言可按住说话。点「打开麦克风」能持续聊天，聊完点「关闭麦克风」，点「录音」能播放文件。开唱后自动开麦并录音，点话筒可静音。'},
+  {title: '声音', at: '.topbar [data-action=monitor]', text: '在这里试麦、调音量。'},
 ];
 
 export class FirstUseGuide {
-  constructor({openPanel, closePanel, saveResult}) {
-    Object.assign(this, {openPanel, closePanel, saveResult});
+  constructor({closePanel, saveResult}) {
+    Object.assign(this, {closePanel, saveResult});
     this.index = -1;
   }
 
@@ -43,9 +34,7 @@ export class FirstUseGuide {
     const step = steps[index];
     if (!step || !this.card) return;
     this.index = index;
-    if (step.panel && !document.querySelector('.mic-practice')) await this.openPanel(step.panel);
-    else if (!step.panel) this.closePanel();
-    if (!this.card) return;
+    this.closePanel();
     this.card.innerHTML = `<div class="guide-heading"><strong>${step.title}</strong><small>${index + 1} / ${steps.length}</small></div>
       <p>${step.text}</p>
       <div class="guide-actions">
@@ -63,16 +52,10 @@ export class FirstUseGuide {
     this.highlight = steps[this.index].at.split(',').map(selector => document.querySelector(selector))
       .find(el => el?.getClientRects().length) || null;
     this.highlight?.classList.add('guide-highlight');
-    const practice = document.querySelector('.mic-practice');
-    practice?.closest('.layer')?.classList.add('guide-showing');
     const target = this.highlight;
     target?.scrollIntoView({block:'nearest'});
     const rect = target?.getBoundingClientRect();
-    if (practice && rect && rect.bottom > this.card.getBoundingClientRect().top - 14) {
-      const body = practice.closest('.layer-body');
-      body.scrollTop += Math.min(rect.top - body.getBoundingClientRect().top - 10, rect.bottom - this.card.getBoundingClientRect().top + 14);
-    }
-    this.card.classList.toggle('guide-near-top', !practice && !!rect && rect.bottom > window.innerHeight * .63);
+    this.card.classList.toggle('guide-near-top', !!rect && rect.bottom > window.innerHeight * .63);
   }
 
   async finish(result) {
@@ -83,7 +66,6 @@ export class FirstUseGuide {
 
   dismiss() {
     this.highlight?.classList.remove('guide-highlight');
-    document.querySelector('.layer.guide-showing')?.classList.remove('guide-showing');
     this.card?.remove();
     this.card = null;
     this.index = -1;

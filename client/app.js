@@ -1,11 +1,12 @@
 import {performer} from '../shared/duet.mjs';
 import {duetBar,duetRole,duetTurn,showSheet} from './duet.js';
-import './atmosphere.css';
-import './room-controls.css';
 import './interface-layout.css';
 import './stage.css';
+import './room-controls.css';
 import './studio.css';
 import './mv-studio.css';
+import './atmosphere.css';
+import './voice-room.css';
 import {VERSION} from '../shared/version.mjs';
 import {FirstUseGuide} from './first-use.js';
 import {practiceMarkup, attachPractice} from './mic-practice.js';
@@ -16,15 +17,16 @@ import {GIFTS} from '../shared/gifts.mjs';
 import {AtmosphereEffects} from './atmosphere.js';
 import {LYRIC_LANGUAGES} from '../shared/lyric-languages.mjs';
 import {readLyricFile} from '../shared/lrc.mjs';
-import {attachBatchUpload} from './batch-upload.js';
+import {createVoiceUI} from './voice-room.js';
 import {ComputeSharing} from './compute-share.js';
+import {attachBatchUpload, setUploadSource, uploadModeOptions} from './batch-upload.js';
 import {canDeleteSong, canEditSong} from '../shared/permissions.mjs';
 import {lyricLines, paintKaraoke, paintScrollableLyrics, hasUntimedLyrics, retimeLine, currentLyricIndex} from './lyrics.js';
 import {Capacitor, registerPlugin} from '@capacitor/core';
 import {AudioEngine} from './audio.js';
 import {RecordingBackups} from './recording-backup.js';
 import {mobileAudio} from './microphone.js';
-import {radioArt, stageArt} from './stage-art.js';
+import {stageArt} from './stage-art.js';
 import {bindNavigation, rememberControl, focusControl} from './navigation.js';
 
 const RoomFiles = registerPlugin('RoomAudio');
@@ -38,12 +40,11 @@ const desktopCapable = !Capacitor.isNativePlatform()
 const folderUploadAvailable = !Capacitor.isNativePlatform() && !/Android|iPhone|iPad|iPod/i.test(navigator.userAgent)
   && !(navigator.platform==='MacIntel'&&navigator.maxTouchPoints>1) && 'webkitdirectory' in document.createElement('input');
 
-let selectedSong = '', selectedDesktop = false, desktopTitle = '', confirmSelection = null, songPicking = false;
+let confirmSelection = null, managedSong = null;
 let pendingStartupUpdate;
 let songSort = localStorage.getItem('han.song-sort') || 'new', songSearch = '', practiceCleanup;
 let lyricCount = [1, 3, 5, 7].includes(Number(localStorage.getItem('han.lyric-count')))
   ? Number(localStorage.getItem('han.lyric-count')) : 5;
-let homeTab = 'join';
 
 const savedTheme = localStorage.getItem('han.theme') || '';
 if (savedTheme === 'dark' || savedTheme === 'light') {
@@ -84,6 +85,7 @@ const paths = {
   upload: 'M12 16V3M7 8l5-5 5 5M4 16v5h16v-5',
   download: 'M12 3v13M7 11l5 5 5-5M4 17v4h16v-4',
   users: 'M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8ZM2 21v-3a7 7 0 0 1 14 0v3M17 3a4 4 0 0 1 0 8M19 15a6 6 0 0 1 3 6',
+  invite: 'M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8ZM2 21v-3a7 7 0 0 1 14 0v3M19 8v6M16 11h6',
   rank: 'M8 21h8M12 17v4M7 3h10v7a5 5 0 0 1-10 0V3ZM7 5H3v3a4 4 0 0 0 4 4M17 5h4v3a4 4 0 0 1-4 4',
   folder: 'M3 6h7l2 3h9v12H3V6Z',
   flower: 'M12 9c-7-10-11 0-4 3-7 7 3 11 5 4 7 7 11-3 4-5 7-7-3-11-5-2ZM12 16v7',
@@ -137,7 +139,6 @@ let parties = [], draftTuning = null;
 const query = new URLSearchParams(location.search);
 
 const tutorial = new FirstUseGuide({
-  openPanel: showPanel,
   closePanel,
   saveResult: result => api('onboarding', {method: 'POST', body: {result}}).catch(error => notify(error.message)),
 });
@@ -156,7 +157,7 @@ async function api(route, {method = 'GET', body, raw = false, lease, signal} = {
   if (identity?.token) headers.Authorization = 'Bearer ' + identity.token;
   if (body && !raw) headers['Content-Type'] = 'application/json';
   if (lease) headers['X-Compute-Lease'] = lease;
-  if (lease && raw) headers['Content-Type'] = 'application/octet-stream';
+  if (raw && (lease || body instanceof Blob)) headers['Content-Type'] = 'application/octet-stream';
   const response = await fetch(new URL(route, apiBase), {method, headers, signal, body: body ? (raw ? body : JSON.stringify(body)) : undefined});
   let data;
   try { data = await response.json(); } catch { throw new Error('服务器响应异常'); }
@@ -164,13 +165,39 @@ async function api(route, {method = 'GET', body, raw = false, lease, signal} = {
   return data;
 }
 
+// Keep the songs and their server digest together. A concurrent socket update
+// may replace state while a request using the previous catalogue is in flight.
+function currentCatalog() {
+  if (Array.isArray(state?.songs) && /^[a-f0-9]{64}$/.test(state.catalogKey)) {
+    return {key:state.catalogKey, songs:state.songs};
+  }
+}
+
+function restoreCatalog(update, previous) {
+  if (update.reuseSongs) {
+    if (!previous?.songs || (update.catalogKey && update.catalogKey !== previous.key)) return false;
+    update.songs = previous.songs;
+    update.catalogKey = previous.key;
+    delete update.reuseSongs;
+  }
+  return Array.isArray(update.songs);
+}
+
 async function act(action, data = {}) {
-  const party = state.party.id;
+  const party = state.party.id, viewer = identity.id;
+  // A later socket state can arrive while an earlier HTTP response is in transit.
+  const current = snapshot => party === state?.party.id && viewer === identity?.id && !(state.now > snapshot?.now);
   const delta = action === 'chat' || action === 'sticker';
-  const response = await api(`parties/${party}/action`, {method: 'POST', body: {action, ...data, ...(delta ? {delta:true} : {})}});
-  if (party === state?.party.id) {
-    if (response.state) applyState(response.state);
-    else if (delta) receiveMessage(response.result);
+  const known = delta ? undefined : currentCatalog();
+  const response = await api(`parties/${party}/action`, {method: 'POST', body: {action, ...data, ...(delta ? {delta:true} : {knownCatalog:known?.key})}});
+  if (current(response.state)) {
+    if (response.state) {
+      if (restoreCatalog(response.state, known)) applyState(response.state);
+      else {
+        const complete = await api('parties/' + party);
+        if (current(complete)) applyState(complete);
+      }
+    } else if (delta) receiveMessage(response.result);
   }
   return response.result;
 }
@@ -179,6 +206,10 @@ const member = () => state?.members.find(m => m.id === identity?.id);
 const isAdmin = () => member()?.role === 'admin';
 const manages = () => ['admin', 'host'].includes(member()?.role);
 const isSinger = () => performer(state?.live, identity?.id);
+const voiceUI = createVoiceUI({
+  api, apiBase, esc, icon, layer, notify,
+  context: () => ({engine, state, connected, identity, socket:ws, member:member(), singer:isSinger()})
+});
 const duetName = id => byId(id)?.name || '搭档';
 const byId = id => state?.members.find(m => m.id === id);
 const fmt = n => `${Math.floor(Math.max(0, n || 0) / 60).toString().padStart(2, '0')}:${Math.floor(Math.max(0, n || 0) % 60).toString().padStart(2, '0')}`;
@@ -191,44 +222,28 @@ function isDarkTheme() {
 
 function syncTheme() {
   const dark = isDarkTheme();
-  const label = dark ? '切换浅色主题' : '切换深色主题';
-  for (const btn of root.querySelectorAll('.theme-toggle')) {
-    btn.innerHTML = icon(dark ? 'sun' : 'moon');
-    btn.setAttribute('aria-label', label);
-    btn.title = label;
-  }
+  for (const toggle of root.querySelectorAll('[data-action="toggle-theme"]')) toggle.setAttribute('aria-checked', String(dark));
   const bg = getComputedStyle(document.documentElement).getPropertyValue('--bg').trim();
   for (const meta of document.querySelectorAll('meta[name=theme-color]')) meta.content = bg;
 }
 window.matchMedia('(prefers-color-scheme: light)').addEventListener('change', syncTheme);
 syncTheme();
 
-function themeButton() {
-  const dark = isDarkTheme();
-  return `<button type="button" class="icon-button theme-toggle" data-action="toggle-theme" aria-label="${dark ? '切换浅色主题' : '切换深色主题'}" title="${dark ? '切换浅色主题' : '切换深色主题'}">${icon(dark ? 'sun' : 'moon')}</button>`;
-}
+const onlineLabel = () => connected ? state.members.filter(m => m.online).length + ' 人' : '连接中';
 
-function downloadEntry() {
-  return `<button type="button" class="icon-button download-entry" data-action="downloads" aria-label="录音与下载">${icon('download')}<span>${identity ? '录音与' : ''}下载</span></button>`;
-}
-
+// The room's top bar. The home page has no bar of its own.
 function header(title) {
-  return `<header class="topbar ${state ? 'room-bar' : 'home-bar'}">
+  return `<header class="topbar">
     <div class="brand">
-      <img src="./icon-512.png?v=20261213" alt="">
-      <span class="brand-name">${esc(title || '憨唱')}</span>
-      ${state ? `<button type="button" class="invite-pill" data-action="invite" title="复制邀请链接" aria-label="复制邀请链接，邀请码 ${esc(state.party.code)}">${icon('copy')}邀请<span>${esc(state.party.code)}</span></button>` : '<span class="brand-en">Hansing</span>'}
+      <img src="./icon-192.png?v=20261216" alt="" width="30" height="30">
+      <span class="brand-name">${esc(title)}</span>
+      <button type="button" class="online-pill" data-action="people" title="查看在场成员"><span class="connection-dot ${connected ? '' : 'offline'}" aria-label="${connected ? '已连接' : '正在重连'}"></span><span id="online-count">${onlineLabel()}</span><small id="network-rtt" title="网络往返延迟">${networkLabel()}</small></button>
     </div>
-    ${state ? `<div class="top-actions">
-      <button type="button" class="online-pill" data-action="people" title="查看在场成员"><span class="connection-dot ${connected ? '' : 'offline'}" aria-label="${connected ? '已连接' : '正在重连'}"></span><span class="online-stack"><span id="online-count">${state.members.filter(m => m.online).length}人</span><small title="网络往返延迟" aria-label="网络往返延迟" id="network-rtt">${networkLabel()}</small></span></button>
-      <div class="room-header-buttons">
-        ${themeButton()}
-        ${downloadEntry()}
-        <button type="button" class="quiet desktop-leave" data-action="leave">离开</button>
-      </div>
-    </div>` : `<div class="top-actions">
-      ${installed && identity ? `<button type="button" class="quiet share-entry" data-action="compute">${icon('device')}算力共享</button>` : ''}
-      ${themeButton()}${downloadEntry()}</div>`}
+    <div class="top-actions">
+      <button type="button" class="invite-pill" data-action="invite" title="复制邀请链接" aria-label="复制邀请链接，邀请码 ${esc(state.party.code)}">${icon('invite')}邀请</button>
+      <button type="button" class="icon-button" data-action="monitor" aria-label="声音与试麦">${icon('headphones')}<span>声音</span></button>
+      <button type="button" class="icon-button" data-action="menu" aria-label="更多">${icon('more')}<span>更多</span></button>
+    </div>
   </header>`;
 }
 
@@ -248,16 +263,16 @@ async function ensureIdentity(form) {
   localStorage.setItem('han.identity', JSON.stringify(identity));
 }
 
-function adminFields(label, required = false) {
-  return `<div class="admin-box">
-    <label class="check"><input form="join-party" name="admin" type="checkbox" ${required ? 'checked required' : ''}>${label}</label>
-    <input form="join-party" name="adminKey" type="password" autocomplete="off" aria-label="管理员 Key" placeholder="输入管理员 Key" ${required ? 'required' : ''}>
-  </div>`;
+let profileRevision = 0;
+function paintProfileName() {
+  const name = root.querySelector('.me-name strong');
+  if (name && identity) name.textContent = identity.name;
+  const button = root.querySelector('.profile-avatar');
+  if (button && identity) button.innerHTML = profilePicture();
 }
 
 function profilePicture() {
-  return `${identity ? avatar(identity.name, '', identity.avatar) : `<span class="avatar">${icon('smile')}</span>`}
-    <span class="avatar-edit" aria-hidden="true">${icon('plus')}</span>`;
+  return `${avatar(identity.name, '', identity.avatar)}<span class="avatar-edit" aria-hidden="true">${icon('plus')}</span>`;
 }
 
 let expiryTimer, roundTrip, roundTripAt=0;
@@ -265,24 +280,33 @@ function networkLabel(){
  return !connected?'重连中':Date.now()-roundTripAt<12000 ? roundTrip+' ms':'—';
 }
 function updateLatency(){
- const el=document.getElementById('network-rtt');
- if(el)el.textContent=networkLabel();
+ const text=networkLabel(), bar=document.getElementById('network-rtt'), sheet=document.getElementById('sound-rtt');
+ if(sheet)sheet.textContent=text;
+ if(!bar)return;
+ bar.textContent=text;
+ // Shown in the top bar only when the delay is long enough to be heard.
+ bar.parentElement?.classList.toggle('slow',connected&&Date.now()-roundTripAt<12000&&roundTrip>=200);
 }
-function uptime(ms){
- const m=Math.max(0,Math.floor(ms/60000));
- return m<1?'刚开放':m<60?'已开 '+m+' 分钟':'已开 '+Math.floor(m/60)+' 小时 '+m%60+' 分钟';
-}
-async function showDirectory(){
- const box=document.getElementById('open-rooms');
- if(!box||box.hidden)return;
- box.innerHTML='<p class="muted">正在查看开放歌房…</p>';
- try{
-  const {rooms,now}=await api('rooms');
-  box.innerHTML='<div class="row"><strong>开放歌房 · '+rooms.length+'</strong><button type="button" class="quiet" data-action="refresh-rooms">刷新</button></div>'+
-   (rooms.map(r=>'<button type="button" class="directory-room" data-action="enter-room" data-id="'+esc(r.id)+'"><span><strong>'+esc(r.name)+'</strong>'+
-    (r.count==null?'':'<small>'+r.count+' 人在线 · '+uptime(now-r.created)+' · '+(r.playing?'演唱中':'等人开唱')+'</small>')+
-    (r.names?.length?'<small>'+esc(r.names.join('、'))+'</small>':'')+'</span><b>'+(r.locked?'需密码':'进入')+icon('chevron')+'</b></button>').join('')||'<p class="muted">暂时没有开放的歌房</p>');
- }catch(e){box.innerHTML='<button class="quiet" data-action="refresh-rooms">重新加载</button>';notify(e.message);}
+// One row style for every room the home page lists.
+const roomRow = (attributes, title, detail = '', status = '') => `<button type="button" class="room-row" ${attributes}>
+  <span class="room-row-main"><strong>${esc(title)}</strong>${detail ? `<small>${esc(detail)}</small>` : ''}</span>
+  ${status ? `<span class="room-row-status">${esc(status)}</span>` : ''}${icon('chevron')}
+</button>`;
+
+async function showDirectory(manual = false) {
+  const box = document.getElementById('open-rooms');
+  if (!box) return;
+  try {
+    const {rooms} = await api('rooms');
+    if (!box.isConnected) return;
+    box.hidden = !rooms.length;
+    box.innerHTML = `<div class="home-section-title"><span>开放的歌房</span><button type="button" class="icon-button" data-action="refresh-rooms" aria-label="刷新开放的歌房" title="刷新">${icon('refresh')}</button></div>` +
+      rooms.map(r => roomRow(`data-action="enter-room" data-id="${esc(r.id)}"`, r.name,
+        r.names?.length ? r.names.slice(0, 3).join('、') + (r.count > 3 ? ' 等 ' + r.count + ' 人' : '') : r.count ? r.count + ' 人在线' : '',
+        r.locked ? '需密码' : r.playing ? '演唱中' : '')).join('');
+  } catch (e) {
+    if (manual) notify(e.message);
+  }
 }
 let uploadDraft = null;
 
@@ -295,67 +319,49 @@ async function drawHome() {
   tutorial.dismiss();
   atmosphere.clear();
   root.classList.remove('room-idle');
-  root.innerHTML = header('憨唱') + `<main class="home">
-    <div class="home-layout">
-      <div class="home-hero">
-        <h1>和朋友<em>一起开唱</em></h1>
-        ${radioArt}
-      </div>
-    <section class="home-card" aria-label="聚会入口">
-      <div class="home-tabs" role="tablist" aria-label="加入或创建聚会">
-        <button type="button" role="tab" aria-selected="${homeTab === 'join'}" aria-controls="join-party" data-action="home-tab" data-tab="join">${icon('users')}加入聚会</button>
-        <button type="button" role="tab" aria-selected="${homeTab === 'create'}" aria-controls="create-party" data-action="home-tab" data-tab="create">${icon('plus')}创建聚会</button>
-        <button type="button" role="tab" aria-selected="${homeTab === 'directory'}" aria-controls="open-rooms" data-action="home-tab" data-tab="directory">开放歌房</button>
-      </div>
-
-      <div class="profile-row">
-        <button type="button" class="profile-avatar" data-action="avatar" aria-label="设置头像" title="设置头像">${profilePicture()}</button>
-        <label>${identity ? '当前身份' : '我的昵称'}
-          <input id="nickname" autocomplete="nickname" maxlength="20" value="${esc(identity?.name || '')}" placeholder="朋友们怎么称呼你？" ${identity ? 'readonly' : 'required'}>
-        </label>
-      </div>
-
-      <form id="join-party" class="join-row" data-form="join" ${homeTab === 'join' ? '' : 'hidden'}>
-        <label>聚会邀请码
-          <span class="invite-field">${icon('ticket')}<input name="code" aria-label="聚会邀请码" placeholder="输入邀请码或粘贴邀请链接" value="${esc(query.get('room') || '')}" autocapitalize="off" spellcheck="false" required></span>
-        </label>
-        <button class="primary" type="submit">进入房间${icon('arrow')}</button>
+  root.innerHTML = `<main class="home">
+    <div class="home-card">
+      <h1 class="home-brand"><img src="./icon-192.png?v=20261216" alt="憨唱" width="96" height="96"></h1>
+      <form id="join-party" class="join-form" data-form="join">
+        ${identity
+          ? `<div class="me">
+            <button type="button" class="profile-avatar" data-action="avatar" aria-label="设置头像" title="设置头像">${profilePicture()}</button>
+            <div class="me-name"><strong>${esc(identity.name)}</strong>${identity.admin ? '<small>管理员</small>' : ''}</div>
+            <button type="button" class="quiet change-name" data-action="rename" aria-label="修改昵称">改昵称</button>
+          </div>`
+          : '<input id="nickname" name="nickname" autocomplete="nickname" maxlength="20" aria-label="昵称" placeholder="你的昵称" required>'}
+        <input name="code" aria-label="邀请码" placeholder="邀请码或邀请链接" value="${esc(query.get('room') || '')}" autocapitalize="off" autocomplete="off" spellcheck="false" required>
+        <button class="primary" type="submit">进入歌房</button>
       </form>
-
-      <div id="open-rooms" data-form="directory" ${homeTab==='directory'?'':'hidden'}></div>
-      <form id="create-party" class="home-form" data-form="create" ${homeTab === 'create' ? '' : 'hidden'}>
-        <label>聚会名称
-          <input name="name" maxlength="30" value="今晚一起唱" placeholder="给今晚的歌房起个名字">
-        </label>
-        <label>歌房公开范围<select name="visibility">
-          <option value="full">公开房名、状态、时长、人数和昵称</option><option value="count">公开房名、状态、时长和人数</option>
-          <option value="basic">只公开房名</option><option value="private">不在列表显示，仅凭邀请加入</option>
-        </select></label>
-        <label>歌房密码<input name="password" type="password" maxlength="64" autocomplete="new-password" placeholder="留空即可免密进入"></label>
-        <small class="muted">密码只限制进入。要隐藏昵称，请调整上方的公开范围。</small>
-        
-        <button class="primary" type="submit">创建并进入${icon('arrow')}</button>
-      </form>
-
-      <div class="home-footer-links">
-        <button type="button" class="quiet" data-action="restore">${icon('history')}恢复已有身份</button>
-        ${identity?.admin ? `<span class="role-badge">${icon('crown')}管理员</span>` : `<details class="admin-login"><summary class="admin-toggle">管理员登录</summary>${adminFields('以管理员身份加入')}</details>`}
-      </div>
-      <div class="party-list" id="party-list"></div>
-    </section>
+      <div class="home-section" id="open-rooms" hidden></div>
+      <div class="home-section" id="party-list" hidden></div>
+      <button type="button" class="secondary" data-action="create-room">${icon('plus')}创建歌房</button>
+      <nav class="home-links" aria-label="其他">
+        <button type="button" class="quiet" data-action="downloads">${installed ? '我的录音' : identity ? '录音与下载' : '下载 App'}</button>
+        <button type="button" class="quiet" data-action="restore">恢复身份</button>
+        ${identity?.admin ? '' : '<button type="button" class="quiet" data-action="admin-login">管理员登录</button>'}
+        ${installed && identity ? '<button type="button" class="quiet" data-action="compute">算力共享</button>' : ''}
+        <button type="button" class="quiet" data-action="toggle-theme" role="switch" aria-checked="${isDarkTheme()}">深色<i class="switch" aria-hidden="true"></i></button>
+      </nav>
     </div>
   </main>${location.hostname === 'hansing.cloud' && !installed ? `<footer class="site-filing"><a href="https://beian.miit.gov.cn/" target="_blank" rel="noopener noreferrer">浙ICP备2026105688号-1</a></footer>` : ''}`;
 
   navigation.home();
+  // With a keyboard at hand, start in the first field that still needs typing.
+  if (matchMedia('(pointer: fine)').matches) {
+    const fields = [root.querySelector('#nickname'), root.querySelector('#join-party [name=code]')];
+    (fields.find(field => field && !field.value) || root.querySelector('#join-party .primary')).focus({preventScroll: true});
+  }
   showDirectory();
   if (identity) {
     try {
+      const revision = profileRevision;
       const info = await api('me');
       if (info.user?.id === identity?.id) {
+        if (revision === profileRevision && info.user.name) identity.name = info.user.name;
         identity.avatar = info.user.avatar;
         localStorage.setItem('han.identity', JSON.stringify(identity));
-        const button = root.querySelector('.profile-avatar');
-        if (button) button.innerHTML = profilePicture();
+        paintProfileName();
       }
       parties = info.parties;
       const listEl = document.getElementById('party-list');
@@ -366,13 +372,11 @@ async function drawHome() {
         parties=parties.filter(p=>p.status==='active'||p.ended+86400000>now);
         const wait=Math.min(...parties.filter(p=>p.status!=='active').map(p=>p.ended+86400000-now));
         if(Number.isFinite(wait))expiryTimer=setTimeout(recent,Math.min(wait+5,86400001));
+        listEl.hidden=!parties.length;
         if(!parties.length){listEl.replaceChildren();return;}
-        listEl.innerHTML = `<div class="party-list-title">最近的聚会</div>` + parties.filter((p,i) => i<5 || p.status==='active').map(p =>
-          `<button type="button" class="party-item" data-action="joincode" data-code="${esc(p.code)}">
-            ${icon('music')}<span class="party-title">${esc(p.name)}</span>
-            <span class="party-status ${p.status === 'ended' ? '' : 'active'}">${p.status === 'ended' ? '已结束' : p.sleeping?'唤醒歌房':p.owner===identity.id?'我的歌房':'进入'} ${icon('chevron')}</span>
-          </button>`
-        ).join('');
+        listEl.innerHTML = '<div class="home-section-title"><span>最近去过</span></div>' + parties.filter((p,i) => i<5 || p.status==='active').map(p =>
+          roomRow(`data-action="joincode" data-code="${esc(p.code)}"`, p.name, '',
+            p.status === 'ended' ? '已结束' : p.sleeping ? '唤醒歌房' : p.owner === identity.id ? '我的歌房' : '')).join('');
       }
       recent();
     } catch {}
@@ -386,7 +390,7 @@ async function enter(code, form, password) {
   catch(e){
     if(e.status!==428||password!==undefined)throw e;
     panel={name:'room-password',code};
-    layer('请输入歌房密码','<form class="stack" data-form="room-password"><label>歌房密码<input type="password" name="password" autocomplete="off" maxlength="64" required></label><button class="primary">进入房间</button></form>','room-password');
+    layer('这个歌房需要密码','<form class="stack" data-form="room-password"><label>歌房密码<input type="password" name="password" autocomplete="off" maxlength="64" required></label><button class="primary">进入歌房</button></form>','room-password');
     return;
   }
   if(panel?.name==='room-password')closePanel();
@@ -423,6 +427,7 @@ function recoverLink(){
   old.close();
   ws=null;
   connected=false;
+  engine.leaveVoice?.();
   engine.stopTalk();
   engine.resetListening();
   connect();
@@ -446,7 +451,9 @@ function connect(failures = 0) {
   url.searchParams.set('session', deviceSession);
   url.searchParams.set('updates', 'messages-v1');
   url.searchParams.set('catalog','1');
-  let connectionSongs;
+  url.searchParams.set('voice','1');
+  let connectionCatalog = currentCatalog();
+  if (connectionCatalog) url.searchParams.set('knownCatalog', connectionCatalog.key);
   const socket = new WebSocket(url, ['han-sing', identity.token]);
   ws = socket;
   engine.attach(socket);
@@ -487,12 +494,9 @@ function connect(failures = 0) {
     if (message.type === 'recording-ack') backups?.acknowledge(message.performance,message.durable);
     if (message.type === 'state') {
       const update=message.state;
-      if(update.reuseSongs){
-        if(!connectionSongs){socket.close();return;}
-        update.songs=connectionSongs;
-        delete update.reuseSongs;
-      }else connectionSongs=update.songs;
-      applyState(update);
+      if (!restoreCatalog(update, connectionCatalog)) { socket.close(); return; }
+      connectionCatalog = {songs:update.songs, key:update.catalogKey};
+      if (!(state?.now > update.now)) applyState(update, true);
     }
     if (message.type === 'message') receiveMessage(message.message);
     if (message.type === 'pong') {
@@ -510,7 +514,12 @@ function connect(failures = 0) {
       engine.clockSynced = true;
       roundTrip=Math.round(tick-probe.tick);roundTripAt=now;updateLatency();
     }
-    if (message.type === 'talk') engine.talkAck(message.enabled);
+    if (message.type === 'talk') engine.talkAck(message.enabled, message);
+    if (message.type === 'voice' && state && message.voice) {
+      state.voice = message.voice;
+      engine.syncVoiceSeats?.(message.voice);
+      voiceUI.update();
+    }
     if (message.type === 'error') { engine.talkAck(false); notify(message.message); }
     if (message.type === 'lyric-scroll' && state?.live?.id === message.performance) {
       state.live.lyricScroll = message.ratio;
@@ -536,6 +545,7 @@ function connect(failures = 0) {
     }
     if (!state) return;
     engine.resetListening();
+    engine.leaveVoice?.();
     engine.stopTalk();
     drawRoom();
     const retries = openedAt !== null && performance.now() - openedAt >= 5000 ? 0 : failures;
@@ -546,8 +556,11 @@ function connect(failures = 0) {
 
 const atmosphere = new AtmosphereEffects({engine: () => engine, base});
 
-function applyState(s) {
+function applyState(s, fromSocket = false) {
   const prior = state;
+  // HTTP snapshots may predate an incremental seat update on this socket.
+  if (!fromSocket && connected && prior?.party.id === s.party.id && prior.voice && s.party.status === 'active') s.voice = prior.voice;
+  if (fromSocket && s.voice) engine?.syncVoiceSeats?.(s.voice);
   if (prior?.party.id === s.party.id && s.now) {
     const recent = prior.messages.filter(m => m.created >= s.now && !s.messages.some(other => other.id === m.id));
     if (recent.length) s.messages = [...s.messages,...recent].slice(-100);
@@ -634,11 +647,9 @@ function guideControls(personalOnly = false) {
 
 function chatForm(inline = false) {
   return `<form class="chat-form${inline ? ' inline-chat-form' : ''}" data-form="chat">
-    <button type="button" class="icon-button chat-stickers" data-action="stickers" aria-label="表情包"><span aria-hidden="true">☺</span></button>
-    <div class="chat-composer">
-      <input name="message" aria-label="${inline ? '聊天输入框' : '消息'}" placeholder="发送弹幕或聊天…" maxlength="300" value="${esc(draft)}">
-      <button class="primary" type="submit">发送</button>
-    </div>
+    <button type="button" class="icon-button chat-stickers" data-action="stickers" aria-label="表情包" title="表情包">${icon('smile')}</button>
+    <input name="message" aria-label="${inline ? '聊天输入框' : '消息'}" placeholder="说点什么…" maxlength="300" autocomplete="off" value="${esc(draft)}">
+    <button class="${inline ? 'secondary' : 'primary'}" type="submit">发送</button>
   </form>`;
 }
 
@@ -649,12 +660,13 @@ function drawRoom() {
   if (!room) return;
   const savedLyrics = document.getElementById('lyrics');
   const savedRatio = savedLyrics?.classList.contains('manual') ? savedLyrics.scrollTop / Math.max(1, savedLyrics.scrollHeight - savedLyrics.clientHeight) : null;
-  const host = state.members.find(m => m.role === 'host'), live = state.live, singer = byId(live?.user);
+  const live = state.live, singer = byId(live?.user);
   const song = state.songs.find(s => s.id === live?.song), mine = isSinger(), queue = state.queue;
   const canPick = !mine && state.party.status === 'active' && !queue.some(q => q.user === identity.id);
-  const onlineMembers = state.members.filter(m => m.online).length;
   const queuedAt = queue.findIndex(q => q.user === identity.id);
   const ended = state.party.status === 'ended';
+  const idleTitle = ended ? '本场已结束' : queuedAt >= 0 ? '你排在第 ' + (queuedAt + 1) + ' 位'
+    : queue.length ? '下一位：' + queue[0].name : '';
   const focus = rememberControl(room.querySelector('.room-side'));
 
   root.classList.toggle('room-idle', !live);
@@ -663,96 +675,55 @@ function drawRoom() {
   room.dataset.lines = lyricCount;
   const partner = byId(live?.duet?.partner);
   const singers = (singer?.name || '演唱者') + (partner ? ' & ' + partner.name : '');
-  const nowPlaying = live ? `<div class="now-playing ${live.playing ? 'active' : ''}">
-    <div class="performers">${avatar(singer?.name || '♪', '', singer?.avatar)}${partner ? avatar(partner.name, 'mint', partner.avatar) : ''}</div>
-    <div class="track-info">
-      <div class="track-title">
-        <strong class="song-title" title="${esc(song?.title || '本机音频')}">${esc(song?.title || '本机音频')}</strong>
-        ${live.semitones ? `<span class="key-badge">${pitchLabel(live.semitones)}</span>` : ''}
-      </div>
-      <div class="track-detail">
-        <span class="singer-name" title="${esc(singers)}">${esc(singers)}</span>
-        <span class="live-status" ${live.duet ? 'id="duet-turn"' : ''}>${live.duet ? esc(duetTurn(live, identity.id, duetName, -1)) : live.playing ? '演唱中' : live.positionNow > 0 ? '已暂停' : '准备中'}</span>
-      </div>
-    </div>
-  </div>` : '';
   const ready = !live?.duet || (live.duet.leadReady && live.duet.partnerReady);
+  const pickButton = canPick ? `<button type="button" class="primary" data-action="pick-songs">${icon('music')}点歌</button>` : '';
   const rendered = document.createElement('template');
   rendered.innerHTML = `<div class="room-side">
-    <div class="room-card">
-      <section class="stage ${live ? '' : 'idle'}" aria-label="舞台">
-        <div class="stage-head">
-          ${live ? nowPlaying : `<div>
-            <button type="button" class="team-seat" data-action="people" aria-label="主持人">
-              ${avatar(host?.name || '主', 'mint', host?.avatar)}
-              <span class="team-info">
-                <span class="team-role">主持</span>
-                <span class="team-name">${esc(host?.name || '待安排')}</span>
-              </span>
-            </button>
-          </div>
-          <div class="singer">
-            ${stageArt}
-            <div class="singer-name">${esc(ended ? '本场已结束' : queuedAt >= 0 ? '你排在第 ' + (queuedAt + 1) + ' 位' : queue.length ? '下一位 · ' + queue[0].name : '等你来开麦')}</div>
-          </div>`}
-          <div class="stage-tools">
-            <button type="button" class="icon-button" data-action="library" title="共享曲库">${icon('folder')}<span>曲库</span></button>
-            <button type="button" class="icon-button" data-action="monitor" title="收听与试麦">${icon('headphones')}<span>收听</span></button>
-            ${manages() ? `<button type="button" class="icon-button" data-action="tune" title="公共调音">${icon('tune')}<span>调音</span></button>` : ''}
-            <button type="button" class="icon-button" data-action="menu" title="房间设置">${icon('settings')}<span>设置</span></button>
+    <section class="stage ${live ? '' : 'idle'}" aria-label="舞台">
+      ${live ? `<div class="stage-head">
+        <div class="now-playing ${live.playing ? 'active' : ''}">
+          <div class="performers">${avatar(singer?.name || '♪', '', singer?.avatar)}${partner ? avatar(partner.name, '', partner.avatar) : ''}</div>
+          <div class="track-info">
+            <div class="track-title">
+              <strong class="song-title" title="${esc(song?.title || '本机音频')}">${esc(song?.title || '本机音频')}</strong>
+              ${live.semitones ? `<span class="key-badge">${pitchLabel(live.semitones)}</span>` : ''}
+            </div>
+            <div class="track-detail">
+              <span class="singer-name" title="${esc(singers)}">${esc(singers)}</span>
+              <span class="live-status" ${live.duet ? 'id="duet-turn"' : ''}>${live.duet ? esc(duetTurn(live, identity.id, duetName, -1)) : live.playing ? '演唱中' : live.positionNow > 0 ? '已暂停' : '准备中'}</span>
+            </div>
           </div>
         </div>
-
-        ${!live && !ended ? `<div class="desktop-join">
-          <button type="button" class="primary" data-action="${canPick ? 'pick-songs' : 'queue'}">${icon(canPick ? 'mic' : 'queue')}${canPick ? '选歌上麦' : '查看排麦队列'}</button>
+      </div>
+      <div class="lyrics" id="lyrics"><div class="lyric-main">♪</div></div>
+      <div class="stage-timeline">
+        <span id="position">${fmt(live.positionNow)}</span>
+        ${mine && live.user === identity.id && !live.desktop
+          ? `<input class="seek" id="seek" type="range" min="0" max="${live.duration}" value="${live.positionNow}" step=".1" aria-label="伴奏进度">`
+          : '<div class="progress-track"><span id="progress"></span></div>'}
+        <span>${live.desktop ? '本机音频' : fmt(live.duration)}</span>
+      </div>
+      <div class="stage-actions">
+        ${live.duet ? `<div class="duet-bar">
+          ${duetBar(live, identity.id, engine?.duetMode)}
         </div>` : ''}
-        ${live ? `
-        <div class="lyrics" id="lyrics"><div class="lyric-main">♪</div></div>
-        <div class="stage-timeline">
-          <span id="position">${fmt(live.positionNow)}</span>
-          ${mine && live.user === identity.id && !live.desktop
-            ? `<input class="seek" id="seek" type="range" min="0" max="${live.duration}" value="${live.positionNow}" step=".1" aria-label="伴奏进度">`
-            : '<div class="progress-track"><span id="progress"></span></div>'}
-          <span>${live.desktop ? '本机音频' : fmt(live.duration)}</span>
-        </div>
-        <div class="stage-actions">
-          ${live.duet ? `<div class="duet-bar">
-            ${duetBar(live, identity.id, engine?.duetMode)}
-          </div>` : ''}
-          ${guideControls() ? '<button type="button" class="secondary" data-action="guide-levels">原唱音量</button>' : ''}
-          ${mine ? `
-            ${live.user !== identity.id || !ready ? '' : live.desktop
-              ? `<button type="button" class="secondary" data-action="desktop-source" ${engine?.desktopStream ? 'hidden' : ''}>重新连接系统音频</button>`
-              : `<button type="button" class="primary" data-action="${live.playing ? 'pause' : 'play'}" ${engine?.preparing ? 'disabled' : ''}>${icon(live.playing ? 'pause' : 'play')}${engine?.preparing ? '准备中' : live.playing ? '暂停' : '播放'}</button>`}
-            <button type="button" class="secondary danger" data-action="finish" aria-label="结束演唱" title="结束演唱">${icon('stop')}结束<span>演唱</span></button>
-          ` : `
-            <button type="button" class="secondary" data-action="queue" data-room-queue>${icon('queue')}排麦${queue.length ? ' · ' + queue.length : ''}</button>
-            ${canPick ? `<button type="button" class="primary" data-action="pick-songs">${icon('music')}点歌排麦</button>` : ''}`}
-        </div>` : ''}
-      </section>
-
-      ${live ? '' : `<section class="waiting">
-        <div class="waiting-head">
-          <span>候场席位</span>
-          <div class="row" style="gap:6px">
-            <button type="button" class="pill-btn" data-action="queue" data-room-queue>${icon('queue')}排麦${queue.length ? ' · ' + queue.length : ''}</button>
-            <button type="button" class="pill-btn" data-action="people">${icon('users')}在场 ${onlineMembers}</button>
-          </div>
-        </div>
-        <div class="seats">
-          ${Array.from({length: 4}, (_, i) => {
-            const q = queue[i];
-            return `<button type="button" class="queue-seat ${q ? '' : 'empty'}" data-action="${!q && canPick ? 'pick-songs' : 'queue'}" aria-label="第 ${i + 1} 位，${q ? esc(q.name) : canPick ? '选歌上麦' : '查看排麦'}">
-              ${q ? avatar(q.name, '', byId(q.user)?.avatar) : `<span class="avatar">${icon('plus')}</span>`}
-              <span class="queue-name">${esc(q?.name || '空位 ' + (i + 1))}</span>
-            </button>`;
-          }).join('')}
-        </div>
-      </section>`}
-
-    </div>
-
-    ${!live && manages() && state.party.status === 'active' ? roomTuning() : ''}
+        ${guideControls() ? '<button type="button" class="secondary" data-action="guide-levels">原唱音量</button>' : ''}
+        ${mine ? `
+          ${live.user !== identity.id || !ready ? '' : live.desktop
+            ? `<button type="button" class="secondary" data-action="desktop-source" ${engine?.desktopStream ? 'hidden' : ''}>重新连接系统音频</button>`
+            : `<button type="button" class="primary" data-action="${live.playing ? 'pause' : 'play'}" ${engine?.preparing ? 'disabled' : ''}>${icon(live.playing ? 'pause' : 'play')}${engine?.preparing ? '准备中' : live.playing ? '暂停' : '播放'}</button>`}
+          <button type="button" class="secondary stop" data-action="finish" aria-label="结束演唱">${icon('stop')}结束<span>演唱</span></button>
+        ` : `
+          ${queue.length ? `<button type="button" class="secondary" data-action="queue" data-room-queue>${icon('queue')}排麦 ${queue.length} 人</button>` : ''}
+          ${pickButton}`}
+      </div>` : `<div class="stage-idle">
+        ${stageArt}
+        ${idleTitle ? `<p class="stage-prompt">${esc(idleTitle)}</p>` : ''}
+        ${pickButton}
+        ${queue.length ? `<button type="button" class="queue-summary" data-action="queue" data-room-queue>${icon('queue')}排麦 ${queue.length} 人<small>${esc(queue.slice(0, 3).map(q => q.name).join('、'))}</small>${icon('chevron')}</button>` : ''}
+        ${state.performances.some(p => p.user === identity.id) ? `<button type="button" class="quiet" data-action="downloads">${icon('download')}我的录音</button>` : ''}
+      </div>`}
+    </section>
   </div>`;
 
   const nextSide = rendered.content.firstElementChild;
@@ -763,17 +734,14 @@ function drawRoom() {
     nextSide.scrollTop = sideTop;
     focusControl(nextSide, focus);
   } else {
-    room.innerHTML = `<section class="chat-preview">
-      <div class="chat-header">
-        <span>${icon('chat')}房间互动</span>
-        <button type="button" class="pill-btn" data-action="people">${icon('users')}成员 ${onlineMembers}</button>
-      </div>
+    room.innerHTML = `<section class="chat-preview" aria-label="聊天">
+      ${voiceUI.bar()}
       <div class="messages" id="preview-messages"></div>
       ${chatForm(true)}
     </section>
     <nav class="dock" aria-label="房间互动">
       <button type="button" id="mic-button" aria-label="按住说话" title="按住说话（电脑可按空格键）">${icon('mute')}${micLabel}</button>
-      <button type="button" class="gift-dock" data-action="gift">${icon('gift')}<span>送礼喝彩</span></button>
+      <button type="button" class="gift-dock" data-action="gift">${icon('gift')}<span>送礼</span></button>
       <button type="button" class="chat-dock" data-action="chat">${icon('chat')}<span>聊天</span></button>
       <button type="button" class="queue-dock" data-action="queue" ${mine ? '' : 'hidden'}>${icon('queue')}<span>排麦</span></button>
     </nav>`;
@@ -794,9 +762,7 @@ function drawRoom() {
 
   paintMessages(room.querySelector('#preview-messages'));
   const onlineCount = document.getElementById('online-count');
-  if (onlineCount) onlineCount.textContent = onlineMembers + '人';
-  const chatPeople = room.querySelector('.chat-header .pill-btn');
-  if (chatPeople) chatPeople.innerHTML = `${icon('users')}成员 ${onlineMembers}`;
+  if (onlineCount) onlineCount.textContent = onlineLabel();
   const dot = root.querySelector('.connection-dot');
   dot?.classList.toggle('offline', !connected);
   dot?.setAttribute('aria-label', connected ? '已连接' : '正在重连');
@@ -834,22 +800,26 @@ function paintMessages(list) {
   const top = list.scrollTop, atBottom = list.followLatest ?? nearBottom(list);
   list.innerHTML = state.messages.length
     ? state.messages.map(messageMarkup).join('')
-    : `<div class="empty-chat">${icon('chat')}<span>和大家打个招呼吧</span></div>`;
+    : '<p class="empty-chat">还没有消息，打个招呼吧</p>';
   list.scrollTop = atBottom ? list.scrollHeight : top;
 }
 
 function updateMic() {
   const button = document.getElementById('mic-button');
-  if (!button || !engine) return;
+  // Leaving clears the room state before the engine reports its last change.
+  if (!button || !engine || !state) return;
+  const voice = voiceUI.update();
   const recording = isSinger() && !!state.live.playing;
-  const on = !engine.backgrounded && (engine.micOn || engine.talking);
+  const on = !engine.backgrounded && (engine.micOn || engine.talking || (voice.clip && !voice.pending));
   const holding = engine.talking && engine.wantTalk;
-  const toggle = recording || (!isSinger() && member()?.role==='host' && engine.micOn);
+  const toggle = recording || voice.pending || voice.seated || !!voice.clip;
   const muted = member()?.muted || state.party.status!=='active';
-  const text = muted ? '已禁言' : holding ? '发言中' : recording ? (on?'录音中':'已静音') :
-    toggle ? '全房可听' : isSinger() ? '已静音' : '按住说话';
-  const action = muted ? '' : holding ? '松开结束' : toggle ? (on?'点按静音':'点按开麦') : isSinger()?'按住说话':'';
-  button.innerHTML = icon(on ? 'mic' : 'mute') + '<span>'+text+(action?'<small>'+action+'</small>':'')+'</span>';
+  const text = state.party.status!=='active' ? '本场已结束' : muted ? '已禁言' :
+    voice.pending ? '连接中' : voice.clip ? '放录音中' : voice.seated ? (voice.muted ? '已静音' : '麦克风已开') :
+    holding ? '发言中' : recording ? (on?'录音中':'已静音') : isSinger() ? '已静音' : '按住说话';
+  const action = muted ? '' : voice.pending ? '取消' : voice.clip ? '点按停止' :
+    holding ? '松开结束' : toggle ? (on?'点按静音':'点按开麦') : isSinger()?'按住说话':'';
+  button.innerHTML = icon(voice.clip ? 'stop' : on ? 'mic' : 'mute') + '<span>'+text+(action?'<small>'+action+'</small>':'')+'</span>';
   button.classList.toggle('active', on);
   button.classList.toggle('holding', holding);
   button.dataset.mode = toggle?'toggle':'hold';
@@ -957,12 +927,16 @@ function lyricFrame(now) {
 }
 requestAnimationFrame(lyricFrame);
 
+// A sheet opened from another sheet goes back to it. Clicking outside closes them all.
+const panelParents = {mictest: 'monitor', 'confirm-song': 'songs', upload: 'songs', 'batch-upload': 'songs', 'edit-song': 'songs', lyrics: 'songs', key: 'songs', person: 'people'};
+let panelOrigin = null;
+
 function layer(title, body, name) {
   navigation.beforeOpen();
   closePanel(false);
   const backdrop = document.createElement('div');
   backdrop.className = 'layer-backdrop';
-  backdrop.dataset.action = 'close';
+  backdrop.dataset.action = 'dismiss';
   root.append(backdrop);
   const el = document.createElement('section');
   el.className = 'layer ' + name + '-layer';
@@ -975,7 +949,6 @@ function layer(title, body, name) {
       <button type="button" class="icon-button" data-action="close" aria-label="返回">${icon('back')}</button>
       <span id="panel-title">${esc(title)}</span>
     </div>
-    <span id="panel-extra"></span>
   </header>
   <div class="layer-body" id="panel-body">${body}</div>`;
   root.append(el);
@@ -983,10 +956,12 @@ function layer(title, body, name) {
 }
 
 function closePanel(reset = true) {
+  voiceUI.detach();
   const upload = root.querySelector('form[data-form="upload"]');
   if (upload && !upload.dataset.sent && state) {
-    const values = Object.fromEntries(['title','lyrics','language','source_mode'].map(k => [k,upload.elements.namedItem(k).value]));
-    uploadDraft = values.title || values.lyrics ? {party:state.party.id, formId:upload.dataset.formId, values} : null;
+    const values = Object.fromEntries(['title','artist','lyrics','language','source_mode'].map(k => [k,upload.elements.namedItem(k).value]));
+    values.autoLyrics = upload.elements.namedItem('autoLyrics').checked;
+    uploadDraft = values.title || values.artist || values.lyrics || !values.autoLyrics ? {party:state.party.id, formId:upload.dataset.formId, values} : null;
   }
   const localToast = document.querySelector('#toast[data-panel-local]');
   if (localToast) localToast.hidden = true;
@@ -1002,6 +977,7 @@ function closePanel(reset = true) {
   if (inlineInput && inlineInput.value !== draft) inlineInput.value = draft;
   if (reset) {
     panel = null;
+    panelOrigin = null;
     navigation.close();
     queueMicrotask(offerStartupUpdate);
   }
@@ -1030,50 +1006,34 @@ function formatMixValue(value, unit) {
   return (unit === '%' ? Math.round(value * 100) : value) + unit;
 }
 
-function mixerSlider([key, label, min, max, step, unit], values, inline = false) {
+function mixerSlider([key, label, min, max, step, unit], values) {
   const value = values[key] ?? mixDefaults[key];
-  return `<label class="mix-${key}">
+  return `<label class="slider mix-${key}">
     <span>${label}<output>${formatMixValue(value, unit)}</output></span>
-    <input name="${key}" type="range" min="${min}" max="${max}" step="${step}" value="${value}" data-mix-unit="${unit}" ${inline ? 'data-room-tune' : 'data-tune'}>
+    <input name="${key}" type="range" min="${min}" max="${max}" step="${step}" value="${value}" data-mix-unit="${unit}" data-tune>
   </label>`;
-}
-
-function roomTuning() {
-  const controls = mixSliders.slice(0, 2);
-  return `<section class="desktop-tools">
-    <div class="desktop-tools-head">
-      <span class="desktop-tools-title">${icon('tune')}公共调音台</span>
-      <div class="presets">
-        <button type="button" class="secondary" data-action="room-preset" data-preset="natural">自然</button>
-        <button type="button" class="secondary" data-action="room-preset" data-preset="pop">流行</button>
-        <button type="button" class="secondary" data-action="room-preset" data-preset="ballad">抒情</button>
-        <button type="button" class="quiet" data-action="tune">高级</button>
-      </div>
-    </div>
-    <div class="sliders">${controls.map(field => mixerSlider(field, state.tuning, true)).join('')}</div>
-  </section>`;
 }
 
 function tuningForm() {
   const values = {...state.tuning, ...draftTuning};
   const sliders = fields => fields.map(field => mixerSlider(field, values)).join('');
-  return `<form class="stack tuning-form" data-form="tune">
-    <div class="card-section">
-      <div class="card-section-title">快速预设</div>
-      <div class="presets">
+  return `<form class="settings tuning-form" data-form="tune">
+    <div class="group">
+      <p class="muted">这里调的是全房听到的声音。</p>
+      <div class="presets" role="group" aria-label="快速预设">
         <button class="secondary" type="button" data-action="preset" data-preset="natural">自然</button>
         <button class="secondary" type="button" data-action="preset" data-preset="pop">流行</button>
         <button class="secondary" type="button" data-action="preset" data-preset="ballad">抒情</button>
       </div>
       <div class="sliders basic-mix">${sliders(mixSliders)}</div>
     </div>
-    <details class="card-section" open>
-      <summary class="card-section-title" style="cursor:pointer">动态、均衡与同步</summary>
+    <details class="group">
+      <summary>高级调音</summary>
       <div class="sliders advanced-mix">${sliders(advancedMixSliders)}</div>
     </details>
-    <div class="row tune-actions">
+    <div class="tune-actions">
       <button class="quiet" type="button" data-action="takeover">接管调音</button>
-      <button class="primary" type="submit">应用设置</button>
+      <button class="primary" type="submit">应用</button>
     </div>
   </form>`;
 }
@@ -1106,18 +1066,62 @@ async function populateMicrophones() {
   }
 }
 
+function autoLyricsField() {
+  return `<div class="lyric-lookup">
+    <label class="check"><input type="checkbox" name="autoLyrics" value="1" checked>缺少歌词时联网查找</label>
+    <p class="muted">优先使用手动歌词和音频内嵌歌词。联网只向 LRCLIB 发送歌名和歌手，未填歌名时会参考文件名。</p>
+  </div>`;
+}
+
 function lyricFileField() {
   return '<label>导入歌词文件<input type="file" data-lyric-file accept=".lrc,.alrc,.irc,.txt,text/plain"></label>';
 }
 
 async function showPanel(name, params = {}) {
   panel = {name, ...params};
+  if (name === 'voice' || name === 'mic-clips') return voiceUI.open(name);
+  if (name === 'rename' && identity && !state) {
+    layer('修改昵称', `<form class="stack" data-form="rename">
+      <label>新昵称<input name="nickname" autocomplete="nickname" maxlength="20" required value="${esc(identity.name)}" aria-describedby="name-hint"></label>
+      <small id="name-hint" class="muted">1～20 个字。更改后，歌房里的朋友也能看到新昵称。</small>
+      <button type="submit" class="primary">保存昵称</button>
+    </form>`, name);
+    const field = root.querySelector('[data-form="rename"] input');
+    field?.focus(); field?.select();
+    return;
+  }
   if (name === 'avatar') {
-    layer('设置头像', `<form class="stack" data-form="avatar">
+    layer('头像', `<form class="stack" data-form="avatar">
       <div class="avatar-preview">${avatar(identity?.name, '', identity?.avatar)}</div>
-      ${identity ? '' : `<label>我的昵称<input name="nickname" maxlength="20" required value="${esc(document.getElementById('nickname')?.value || '')}"></label>`}
-      <label>选择头像图片<input type="file" name="photo" accept="image/*" required></label>
+      ${identity ? '' : `<label>昵称<input name="nickname" maxlength="20" required value="${esc(document.getElementById('nickname')?.value || '')}"></label>`}
+      <label>选一张图片<input type="file" name="photo" accept="image/*" required></label>
       <button class="primary" type="submit">保存头像</button>
+    </form>`, name);
+    return;
+  }
+
+  if (name === 'create-room') {
+    layer('创建歌房', `<form class="stack" id="create-party" data-form="create">
+      ${identity ? '' : `<label>昵称<input name="nickname" maxlength="20" autocomplete="nickname" required value="${esc(document.getElementById('nickname')?.value || '')}"></label>`}
+      <label>歌房名称<input name="name" maxlength="30" value="今晚一起唱" placeholder="给歌房起个名字"></label>
+      <label>谁能看到<select name="visibility">
+        <option value="full">公开，显示人数和昵称</option>
+        <option value="count">公开，只显示人数</option>
+        <option value="basic">公开，只显示房名</option>
+        <option value="private">不公开，只能凭邀请进入</option>
+      </select></label>
+      <label>密码（可选）<input name="password" type="password" maxlength="64" autocomplete="new-password" placeholder="留空就不需要密码"></label>
+      <button class="primary" type="submit">创建并进入</button>
+    </form>`, name);
+    return;
+  }
+
+  if (name === 'admin-login') {
+    layer('管理员登录', `<form class="stack" data-form="admin-login">
+      <input type="checkbox" name="admin" checked hidden>
+      ${identity ? '' : `<label>昵称<input name="nickname" maxlength="20" autocomplete="nickname" required value="${esc(document.getElementById('nickname')?.value || '')}"></label>`}
+      <label>管理员 Key<input name="adminKey" type="password" autocomplete="off" required></label>
+      <button class="primary" type="submit">登录</button>
     </form>`, name);
     return;
   }
@@ -1132,26 +1136,24 @@ async function showPanel(name, params = {}) {
 
   if (name === 'guide-offer') {
     layer('欢迎，' + identity.name, `<div class="stack guide-welcome">
-      <img class="guide-logo" src="./hanchang-logo.png" alt="憨唱">
-      <p>第一次来歌房？</p>
-      <button class="primary" data-action="guide-start">是，带我熟悉歌房</button>
-      <button class="secondary" data-action="guide-familiar">我会用，直接进入</button>
+      <p>开唱后，房间里的朋友都能听到你，歌声会自动录下来。</p>
+      <button class="primary" data-action="guide-familiar">进入歌房</button>
+      <button class="quiet" data-action="guide-start">先看看怎么用</button>
     </div>`, name);
     return;
   }
 
   if (name === 'mictest') {
-    layer('试麦与调音', practiceMarkup() + '<button class="secondary practice-done" data-action="finish-mic-practice">完成并返回</button>', name);
+    layer('试麦', practiceMarkup(), name);
     practiceCleanup = attachPractice(root.querySelector('.mic-practice'), engine);
     return;
   }
 
-  if (name === 'queue') { layer('排麦队列', queueMarkup(), name); return; }
+  if (name === 'queue') { layer('排麦', queueMarkup(), name); return; }
 
   if (name === 'songs') {
-    if (params.pick !== undefined) songPicking = params.pick;
-    layer(songPicking ? '选歌上麦' : '共享曲库', songsMarkup(), name);
-    updateSongChoice();
+    panel.songRevision = songListRevision();
+    layer('点歌', songsMarkup(), name);
     return;
   }
 
@@ -1161,45 +1163,52 @@ async function showPanel(name, params = {}) {
     const full = await api(`parties/${state.party.id}/songs/${song.id}/lyrics`);
     if (panel?.name !== name || panel?.song !== song.id) return;
     layer('编辑歌曲', `<form class="stack" data-form="edit-song">
-      <label>曲名<input name="title" maxlength="80" value="${esc(song.title)}" required></label>
+      <label>歌名<input name="title" maxlength="80" value="${esc(song.title)}" required></label>
       <label>歌手<input name="artist" maxlength="80" value="${esc(song.artist)}"></label>
       <label>标签<input name="tags" maxlength="120" value="${esc(song.tags)}" placeholder="例如 粤语、合唱"></label>
       ${languageSelect(song.lyric_language)}
       <label>歌词<textarea name="lyrics" rows="7" maxlength="131072" placeholder="每行一句">${esc(full.lyrics)}</textarea></label>
       ${lyricFileField()}
       ${full.lyrics ? `<button class="secondary" type="button" data-action="lyrics" data-song="${song.id}">试听并逐句校正</button>` : ''}
-      <button class="primary" type="submit">保存修改</button>
+      <button class="primary" type="submit">保存</button>
     </form>`, name);
     return;
   }
 
   if (name === 'upload') {
     layer('上传歌曲', `<form class="stack" data-form="upload">
-      <section class="card-section upload-audio-card" aria-labelledby="upload-audio-title">
-      <strong id="upload-audio-title">音频</strong>
-      <small class="muted">上传后会加入共享曲库，其他歌房也能点唱。请勿上传私人录音。</small>
-      <div class="notice" data-restored hidden>已恢复本次进房填写的内容，请重新选音频。<button class="quiet" type="button" data-action="discard-upload">清空草稿</button></div>
-      <label class="upload-title">曲名<input name="title" maxlength="80" placeholder="留空则自动读取文件名"></label>
-      <label class="upload-source">上传方式<select name="source_mode" id="upload-source-mode"><option value="original">原唱音频（自动分离伴奏）</option><option value="backing">已有伴奏</option></select></label>
-      <label><span id="upload-source-label">原唱文件</span><input type="file" id="upload-source-file" name="original" required></label>
-      <div class="notice" id="upload-source-note">自动分离伴奏与原唱人声，处理完成后即可点歌演唱。</div>
-      <label id="upload-reference-label" hidden>原唱参考（可选，用于歌词对齐）<input type="file" name="reference" disabled></label>
-      </section>
-      <section class="card-section upload-lyrics-card" aria-labelledby="upload-lyrics-title">
-      <strong id="upload-lyrics-title">歌词（可选）</strong>
-      ${lyricFileField()}
-      ${languageSelect()}
-      <label>粘贴歌词<textarea name="lyrics" rows="4" maxlength="131072" placeholder="每行一句，也可粘贴带时间戳的 LRC"></textarea></label>
-      </section>
-      <button class="primary">上传并处理</button>
-      <div id="upload-progress" role="status" hidden>正在上传，请保持页面打开…<progress style="width:100%"></progress></div>
+      <p class="muted">上传后所有歌房都能点，请不要上传私人录音。</p>
+      <div class="notice" data-restored hidden>已恢复这次进房填过的内容，请重新选音频。<button class="quiet" type="button" data-action="discard-upload">清空</button></div>
+      <label class="upload-source">处理方式<select name="source_mode" id="upload-source-mode">${uploadModeOptions}</select></label>
+      <small class="muted">直接播放会保留文件中的人声。</small>
+      <label><span id="upload-source-label">歌曲或伴奏文件</span><input type="file" id="upload-source-file" name="backing" required></label>
+      <label class="upload-title">歌名<input name="title" maxlength="80" placeholder="不填就用文件名"></label>
+      <label>歌手（选填）<input name="artist" maxlength="80" placeholder="帮助匹配同名歌曲"></label>
+      ${autoLyricsField()}
+      <details class="group upload-lyrics">
+        <summary>歌词（可选）</summary>
+        <div class="stack">
+          ${lyricFileField()}
+          <label id="upload-reference-label">原唱参考（可选，用来对齐歌词）<input type="file" name="reference"></label>
+          ${languageSelect()}
+          <label>或者粘贴歌词<textarea name="lyrics" rows="4" maxlength="131072" placeholder="每行一句，也可以粘贴带时间戳的 LRC"></textarea></label>
+        </div>
+      </details>
+      <button class="primary">上传</button>
+      <div id="upload-progress" role="status" hidden>正在上传，请不要关闭页面…<progress></progress></div>
+      ${folderUploadAvailable ? '<button class="quiet" type="button" data-action="batch-upload">一次上传整个文件夹</button>' : ''}
     </form>`, name);
     const form = root.querySelector('form[data-form="upload"]');
     form.dataset.formId = crypto.randomUUID();
     if (uploadDraft?.party === state.party.id) {
-      for (const [key,value] of Object.entries(uploadDraft.values)) form.elements.namedItem(key).value = value;
+      for (const [key,value] of Object.entries(uploadDraft.values)) {
+        const field = form.elements.namedItem(key);
+        if (key === 'autoLyrics') field.checked = value;
+        else field.value = value;
+      }
       form.elements.namedItem('source_mode').dispatchEvent(new Event('change',{bubbles:true}));
       form.querySelector('[data-restored]').hidden = false;
+      form.querySelector('.upload-lyrics').open = !!uploadDraft.values.lyrics;
     }
     return;
   }
@@ -1207,12 +1216,14 @@ async function showPanel(name, params = {}) {
   if (name === 'batch-upload') {
     if (!folderUploadAvailable || state.party.status !== 'active') return;
     const route = `parties/${state.party.id}/upload`;
-    layer('文件夹批量上传', `<div class="stack">
-      <small class="muted">文件夹中的歌曲会加入共享曲库，其他歌房也能点唱。</small>
-      <label>音频类型<select data-batch-mode><option value="original">原唱（分离伴奏）</option><option value="backing">已有伴奏</option></select></label>
-      <label>选择文件夹以开始上传<input type="file" data-batch-folder webkitdirectory multiple></label>
-      <p class="muted">自动匹配同名歌词，包含子文件夹。上传期间请保持此页打开。</p>
-      <button class="secondary" data-batch-stop type="button" hidden>停止后续上传</button>
+    layer('上传文件夹', `<div class="stack">
+      <p class="muted">上传后所有歌房都能点。同名的歌词文件会自动配上，子文件夹也算。</p>
+      <label>处理方式<select data-batch-mode>${uploadModeOptions}</select></label>
+      <small class="muted">直接播放会保留文件中的人声。</small>
+      ${autoLyricsField()}
+      <label>选一个文件夹，选好就开始<input type="file" data-batch-folder webkitdirectory multiple></label>
+      <p class="muted">上传时请不要关闭这一页。</p>
+      <button class="secondary" data-batch-stop type="button" hidden>停止后面的上传</button>
       <p data-batch-summary role="status"></p>
       <ol class="batch-upload-list" data-batch-list></ol>
     </div>`, name);
@@ -1220,15 +1231,15 @@ async function showPanel(name, params = {}) {
     return;
   }
 
-  if (name === 'people') { layer('在场成员', peopleMarkup(), name); return; }
+  if (name === 'people') { layer('成员', peopleMarkup(), name); return; }
 
   if (name === 'person') {
     const person = byId(params.user), host = person.role === 'host';
     const assignable = isAdmin() && person.id !== state.party.owner && person.role !== 'admin';
     layer(person.name, `<div class="stack person-actions">
-      ${assignable ? `<form class="stack" data-form="role"><input type="hidden" name="user" value="${person.id}"><input type="hidden" name="role" value="${host ? 'audience' : 'host'}"><button class="secondary" type="submit">${host ? '取消主持人' : '任命／更换主持人'}</button></form>` : ''}
+      ${assignable ? `<form class="stack" data-form="role"><input type="hidden" name="user" value="${person.id}"><input type="hidden" name="role" value="${host ? 'audience' : 'host'}"><button class="secondary" type="submit">${host ? '取消主持人' : '设为主持人'}</button></form>` : ''}
       ${manages() && person.id !== identity.id ? `<button class="secondary" data-action="muteperson" data-user="${person.id}" data-muted="${person.muted ? 0 : 1}">${person.muted ? '解除禁言' : '禁言'}</button>` : ''}
-      ${!(assignable || (manages() && person.id !== identity.id)) ? `<div class="notice">身份：${host ? '主持人' : person.role === 'admin' ? '管理员' : '房间成员'}</div>` : ''}
+      ${!(assignable || (manages() && person.id !== identity.id)) ? `<p class="muted">身份：${host ? '主持人' : person.role === 'admin' ? '管理员' : '房间成员'}</p>` : ''}
     </div>`, name);
     return;
   }
@@ -1236,7 +1247,7 @@ async function showPanel(name, params = {}) {
   if (name === 'atmosphere-test') {
     if (member()?.role !== 'admin') return;
     layer('气氛特效测试', `<div class="stack">
-      <div class="notice">全房间预览特效，不扣憨币、不计入收礼。演唱中持续到下麦；空麦预览可手动停止。</div>
+      <p class="muted">全房间预览特效，不扣憨币，也不计入收礼。演唱中会持续到下麦；空麦时可以手动停止。</p>
       ${[1, 2, 3, 4].map(n => `<button class="secondary" data-action="preview-atmosphere" data-level="${n}">预览第 ${n} 档特效</button>`).join('')}
       <button class="quiet" data-action="preview-atmosphere" data-level="0">恢复实际气氛</button>
     </div>`, name);
@@ -1245,11 +1256,11 @@ async function showPanel(name, params = {}) {
 
   if (name === 'gift') {
     const performances = state.performances;
-    if (!performances.length) { notify('还没有演唱记录'); return; }
+    if (!performances.length) { notify('还没有人唱过，等有人开唱再送'); return; }
     const heard = engine?.heardPosition()?.performance;
     panel.target = params.target || performances.find(p => p.id === heard)?.id || performances[0].id;
     panel.kind = params.kind ?? 2;
-    layer('送礼喝彩', giftMarkup(), name);
+    layer('送礼', giftMarkup(), name);
     return;
   }
 
@@ -1258,73 +1269,82 @@ async function showPanel(name, params = {}) {
     const result = await api('parties/' + state.party.id + '/results');
     layer('歌会统计', `<div class="stack">
       <button class="secondary" data-action="export-stats">${icon('download')}导出统计 JSON</button>
-      <div class="notice">本场已结束，统计仅管理员可见。</div>
-      ${result.people.map((p, i) => `<div class="lineitem"><span>${i + 1} · ${esc(p.name)} · ${p.songs}首</span><strong>${p.score}</strong></div>`).join('')}
+      <p class="muted">本场已结束，统计只有管理员能看到。</p>
+      <div class="people">${result.people.map((p, i) => `<div class="person"><span class="person-name">${i + 1}. ${esc(p.name)}，${p.songs} 首</span><strong>${p.score}</strong></div>`).join('')}</div>
     </div>`, name);
     return;
   }
 
-  if (name === 'tune') { layer('大家听到的（公共调音）', tuningForm(), name); return; }
+  if (name === 'tune') { layer('公共调音', tuningForm(), name); return; }
 
   if (name === 'guide-levels') { layer('原唱音量', guideControls(), name); return; }
 
   if (name === 'monitor') {
-    layer('我听到的（个人设置）', `<div class="stack">
-      <div class="card-section">
-        <div class="card-section-title">监听音量</div>
-        ${mobileAudio ? '<small>退到后台或锁屏会停止这台手机的收音和播放。歌房继续，回来后跟上当前进度。</small>' : ''}
+    const troubleshooting = root.querySelector('.monitor-layer .troubleshoot')?.open;
+    layer('声音', `<div class="settings">
+      <section class="group">
+        <h3>我听到的音量</h3>
+        ${mobileAudio ? '<p class="muted">退到后台或锁屏时会暂停收音和播放，回来后自动跟上。</p>' : ''}
         ${[['programme', '总音量'], ['backing', '伴奏'], ['talk', '讲话']].map(([key, label]) =>
-          `<label><span>${label}<output>${Math.round((engine.monitor[key] || 0) * 100)}%</output></span><input type="range" min="0" max="1" step=".01" value="${engine.monitor[key]}" data-monitor="${key}"></label>`
+          `<label class="slider"><span>${label}<output>${Math.round((engine.monitor[key] || 0) * 100)}%</output></span><input type="range" min="0" max="1" step=".01" value="${engine.monitor[key]}" data-monitor="${key}"></label>`
         ).join('')}
         ${guideControls(true)}
-        ${isSinger() ? `<label class="check"><input type="checkbox" data-ear ${engine.monitor.ear ? 'checked' : ''}>开启耳返（实时监听自己人声）</label>` : ''}
-      </div>
-
-      <div class="card-section">
-        <div class="card-section-title">麦克风与试麦</div>
-        <label>麦克风输入设备<select id="mic-input-device"><option value="">系统默认</option></select></label>
-        <div class="notice" id="mic-input-status" aria-live="polite">耳机播放由系统控制。先在系统里选好耳机，再在这里选麦克风。</div>
-        <div class="monitor-mic-actions">
-          <button class="secondary" data-action="mic-input-refresh">授权并刷新设备</button>
-          <button class="secondary" data-action="mictest">${icon('mic')}试麦与调音</button>
-          ${engine.canToggle() ? `<button class="secondary" data-action="togglemic">${icon(engine.micOn ? 'mute' : 'mic')}${engine.micOn ? '关闭麦克风' : isSinger()?'开启麦克风':'开启主持常开麦'}</button>` : isSinger()?'<small>准备和暂停时已静音，按住舞台下方的话筒可临时发言。</small>':''}
+        ${isSinger() ? `<label class="check"><input type="checkbox" data-ear ${engine.monitor.ear ? 'checked' : ''}>耳返（实时听到自己的声音）</label>` : ''}
+      </section>
+      <section class="group">
+        <h3>麦克风</h3>
+        <select id="mic-input-device" aria-label="麦克风输入设备"><option value="">系统默认</option></select>
+        <p class="muted" id="mic-input-status" aria-live="polite">耳机播放由系统控制。先在系统里选好耳机，再在这里选麦克风。</p>
+        <div class="button-row monitor-mic-actions">
+          <button class="secondary" data-action="mictest">${icon('mic')}试麦</button>
+          <button class="secondary" data-action="mic-input-refresh">刷新设备</button>
+          ${!isSinger() ? `<button class="secondary" data-action="voice">${icon('mic')}语音聊天</button>` :
+            engine.canToggle() ? `<button class="secondary" data-action="togglemic">${icon(engine.micOn ? 'mute' : 'mic')}${engine.micOn ? '关闭麦克风' : '开启麦克风'}</button>` : ''}
         </div>
-      </div>
-
-      <div class="card-section">
-        <div class="card-section-title">歌词与设备同步</div>
-        <label>歌词显示行数<select id="lyric-count">${[1, 3, 5, 7].map(n => `<option value="${n}" ${n === lyricCount ? 'selected' : ''}>${n} 行</option>`).join('')}</select></label>
-        <details><summary class="muted" style="cursor:pointer">设备延迟同步校准</summary><div class="stack device-sync" style="padding-top:10px">
+        ${!engine.canToggle() && isSinger() ? '<p class="muted">准备和暂停时已静音，按住下方的话筒可以临时说话。</p>' : ''}
+      </section>
+      <section class="group">
+        <label class="field-row">歌词显示行数<select id="lyric-count">${[1, 3, 5, 7].map(n => `<option value="${n}" ${n === lyricCount ? 'selected' : ''}>${n} 行</option>`).join('')}</select></label>
+      </section>
+      <details class="group troubleshoot" ${troubleshooting ? 'open' : ''}>
+        <summary>遇到问题</summary>
+        <div class="stack device-sync">
+          <button class="secondary" data-action="resumesound">${icon('headphones')}听不到声音？点这里恢复</button>
+          <p class="muted">声音和歌词对不上时，可以校准这台设备的延迟。让麦克风能听到耳机或扬声器里的测试音，测完再戴回去。换耳机后建议重新校准。</p>
           <button class="secondary" data-action="calibrate">播放测试音并自动校准</button>
-          <label>设备补偿（毫秒；${engine.delaySource === 'estimated' ? '自动估计' : '已校准／手动'}）<input id="device-delay" type="number" min="0" max="2000" value="${engine.deviceDelayMs || 0}"></label>
-          <div class="row"><button class="secondary" data-action="savedevice">保存补偿</button><button class="secondary" data-action="resetdevice">恢复自动估算</button></div>
-          <div class="notice">让麦克风能听到耳机或扬声器的测试音，测完后恢复佩戴。更换耳机后建议重新校准。</div>
-        </div></details>
-      </div>
-
-      <button class="secondary" data-action="resumesound">${icon('headphones')}恢复音频上下文</button>
+          <label>设备补偿（毫秒，${engine.delaySource === 'estimated' ? '自动估计' : '已校准或手动'}）<input id="device-delay" type="number" min="0" max="2000" value="${engine.deviceDelayMs || 0}"></label>
+          <div class="button-row"><button class="secondary" data-action="savedevice">保存补偿</button><button class="secondary" data-action="resetdevice">恢复自动估算</button></div>
+          <p class="muted">网络往返延迟：<span id="sound-rtt">${networkLabel()}</span></p>
+        </div>
+      </details>
     </div>`, name);
     await populateMicrophones();
     return;
   }
 
   if (name === 'menu') {
-    layer('设置', `<div class="panel-actions">
-      <button class="secondary" data-action="monitor">${icon('headphones')}收听与试麦</button>
-      <button class="secondary" data-action="avatar">${avatar(identity?.name, '', identity?.avatar)}设置头像</button>
-      ${installed ? `<button class="secondary" data-action="compute">${icon('device')}算力共享</button>` : ''}
-      ${isSinger() ? `<button class="secondary singer-menu-queue" data-action="queue">${icon('queue')}排麦队列</button>` : ''}
-      ${manages() && state.live && !isSinger() ? `<button class="secondary danger" data-action="finish">${icon('stop')}结束当前演唱</button>` : ''}
-      ${isAdmin() ? `
-        <button class="secondary" data-action="atmosphere-test">${icon('sparkles')}气氛特效测试</button>
-        ${state.localOwner?'':`<button class="secondary" data-action="separation-helpers">${icon('tune')}分离协作电脑</button>
-        <button class="secondary" data-action="ai">${icon('sparkles')}歌词 AI 设置</button>`}
-        ${state.party.status === 'ended' ? `<button class="secondary" data-action="stats">${icon('rank')}歌会统计</button>` : ''}
-      ` : ''}
-      <button class="secondary" data-action="identity">${icon('copy')}保存我的身份码</button>
-      <button class="secondary" data-action="guide-start">${icon('music')}新手引导</button>
-      <button class="quiet" data-action="leave">${icon('exit')}${state.queue.some(q=>q.user===identity.id)?'离开并取消排麦':isAdmin()&&state.party.status==='active'?'暂时离开，保留歌房':'离开房间'}</button>
-      ${isAdmin() && state.party.status !== 'ended' ? `<button class="secondary danger" data-action="endparty">${icon('stop')}结束本场聚会</button><small class="muted">结束后释放歌房名额，已保存的录音仍按原期限保留。</small>` : ''}
+    const row = (action, glyph, label, cls = '') => `<button type="button" class="menu-row ${cls}" data-action="${action}">${icon(glyph)}<span>${label}</span>${cls ? '' : icon('chevron')}</button>`;
+    layer('更多', `<div class="menu">
+      ${manages() ? `<div class="menu-group">${row('tune', 'tune', '公共调音')}</div>` : ''}
+      <div class="menu-group">
+        ${row('downloads', 'download', installed ? '我的录音' : '录音与下载')}
+        <button type="button" class="menu-row" data-action="avatar">${avatar(identity?.name, '', identity?.avatar)}<span>头像</span>${icon('chevron')}</button>
+        <button type="button" class="menu-row" data-action="toggle-theme" role="switch" aria-checked="${isDarkTheme()}">${icon('moon')}<span>深色模式</span><i class="switch" aria-hidden="true"></i></button>
+        ${row('identity', 'copy', '保存身份码')}
+        ${row('guide-start', 'sparkles', '新手引导')}
+        ${installed ? row('compute', 'device', '算力共享') : ''}
+      </div>
+      ${isAdmin() ? `<div class="menu-group">
+        <div class="menu-title">管理</div>
+        ${row('atmosphere-test', 'sparkles', '气氛特效测试')}
+        ${state.localOwner ? '' : row('separation-helpers', 'tune', '分离协作电脑') + row('ai', 'sparkles', '歌词 AI 设置')}
+        ${state.party.status === 'ended' ? row('stats', 'rank', '歌会统计') : ''}
+      </div>` : ''}
+      <div class="menu-group">
+        ${manages() && state.live && !isSinger() ? row('finish', 'stop', '结束当前演唱', 'danger') : ''}
+        ${row('leave', 'exit', state.queue.some(q=>q.user===identity.id)?'离开并取消排麦':isAdmin()&&state.party.status==='active'?'暂时离开，保留歌房':'离开歌房', 'leave')}
+        ${isAdmin() && state.party.status !== 'ended' ? row('endparty', 'stop', '结束本场聚会', 'danger') : ''}
+      </div>
     </div>`, name);
     return;
   }
@@ -1332,7 +1352,7 @@ async function showPanel(name, params = {}) {
   if (name === 'ai') {
     const config = state.aiSettings || {};
     layer('歌词 AI 设置', `<form class="stack" data-form="ai">
-      <div class="notice">原唱人声将发送到音频转录服务，自动生成逐字变色歌词。</div>
+      <p class="muted">原唱人声会发送到音频转录服务，用来自动生成逐字变色的歌词。</p>
       <label>服务提供商<select name="provider"><option value="qwen-filetrans" ${config.provider === 'qwen-filetrans' ? 'selected' : ''}>阿里云 Qwen 字级转写</option><option value="openai" ${config.provider !== 'qwen-filetrans' ? 'selected' : ''}>其他音频转录服务</option></select></label>
       <label>音频转录接口<input name="endpoint" type="url" value="${esc(config.endpoint || 'https://api.openai.com/v1/audio/transcriptions')}" required></label>
       <label>模型<input name="model" value="${esc(config.model || 'whisper-1')}" ${config.provider === 'qwen-filetrans' ? 'readonly' : ''} required></label>
@@ -1340,7 +1360,7 @@ async function showPanel(name, params = {}) {
       <div class="notice" data-qwen-policy ${config.provider === 'qwen-filetrans' ? '' : 'hidden'}>先用千问 Audio 3.1 识别，缺字时由千问 3 和原曲复核。保留导入的句子时间，估算字会单独标记。</div>
       <label data-call-limit ${config.provider === 'qwen-filetrans' ? 'hidden' : ''}>本场调用上限<input name="maxCalls" type="number" min="1" max="100" value="${config.maxCalls || 30}"></label>
       <label>自动对齐后的额外偏移（秒）<input name="referenceOffset" type="number" step=".1" min="-60" max="60" value="${config.referenceOffset || 0}"></label>
-      <button class="primary">保存设置</button>
+      <button class="primary">保存</button>
     </form>`, name);
     return;
   }
@@ -1365,15 +1385,15 @@ async function showPanel(name, params = {}) {
       ${missing || estimated || estimatedChars ? `<div class="notice lyric-quality" role="status">${missing ? `${missing}句正在补齐` : estimated ? `${estimated}句时间为估算，可试听调整。` : '部分字时间为估算，可试听调整。'}</div>` : ''}
       ${languageSelect(s.lyric_language || 'auto')}
       <audio id="lyric-audio" class="inline-audio" controls src="${panel.audioUrl}"></audio>
-      <div class="row">
-        <button type="button" class="secondary" data-action="shiftlyrics" data-delta="-.2">整体提前 0.2s</button>
-        <button type="button" class="secondary" data-action="shiftlyrics" data-delta=".2">整体延后 0.2s</button>
+      <div class="button-row">
+        <button type="button" class="secondary" data-action="shiftlyrics" data-delta="-.2">整体提前 0.2 秒</button>
+        <button type="button" class="secondary" data-action="shiftlyrics" data-delta=".2">整体延后 0.2 秒</button>
       </div>
       <div class="lyric-editor">${lines.map((l, i) =>
         `<div class="lyric-edit-line ${!Number.isFinite(l.time) ? 'missing' : l.estimated ? 'estimated' : ''}">
           <input placeholder="未对齐" type="number" step="any" min="0" max="${s.duration}" value="${Number.isFinite(l.time) ? l.time.toFixed(3) : ''}" aria-label="第${i + 1}句时间" data-lyric-time="${i}">
           <input value="${esc(l.text)}" aria-label="第${i + 1}句歌词" data-lyric-text="${i}">
-          <button type="button" class="icon-button" data-action="marklyric" data-index="${i}" aria-label="标记当前播放时间">${icon('check')}</button>
+          <button type="button" class="icon-button" data-action="marklyric" data-index="${i}" aria-label="标记当前播放时间" title="标记当前播放时间">${icon('check')}</button>
         </div>`
       ).join('')}</div>
       <button class="primary">保存歌词</button>
@@ -1398,18 +1418,18 @@ async function showPanel(name, params = {}) {
   }
 
   if (name === 'restore') {
-    layer('恢复身份', `<form class="stack" data-form="restore"><div class="notice">粘贴之前保存的身份码，即可找回你的昵称、憨币和权限。</div><label>身份码<input name="token" autocomplete="off" required type="password" placeholder="粘贴身份码"></label><button class="primary">确认恢复</button></form>`, name);
+    layer('恢复身份', `<form class="stack" data-form="restore"><label>身份码<input name="token" autocomplete="off" required type="password" placeholder="粘贴身份码"></label><button class="primary">恢复</button></form>`, name);
     return;
   }
 
   if (name === 'identity') {
-    layer('保存我的身份', `<div class="stack"><div class="notice">在新设备用身份码恢复昵称、余额和权限。拥有身份码的人可使用你的身份，请仅自己保管。身份码不含本机未上传的录音。</div><button class="primary" data-action="copyidentity">${icon('copy')}复制我的身份码</button></div>`, name);
+    layer('保存身份码', `<div class="stack"><p class="muted">换设备时用它找回昵称、憨币和权限。拿到身份码的人能用你的身份，请自己保管。</p><button class="primary" data-action="copyidentity">${icon('copy')}复制我的身份码</button></div>`, name);
     return;
   }
 
   if (name === 'finish' || name === 'endparty') {
     layer(name === 'finish' ? '结束演唱' : '结束聚会', `<div class="stack confirm-decision">
-      <p>${name === 'finish' ? '结束并保存这次演唱录音？' : '结束本场聚会，保存演唱记录并结算排名？'}</p>
+      <p>${name === 'finish' ? '结束并保存这次演唱的录音？' : '结束本场聚会？演唱记录会保存，并结算排名。'}</p>
       <button class="primary ${name === 'endparty' ? 'danger' : ''}" data-action="${name === 'finish' ? 'confirmfinish' : 'confirmend'}">确认结束</button>
     </div>`, name);
   }
@@ -1424,105 +1444,95 @@ function queueMarkup() {
         <strong>${i + 1}. ${esc(q.name)}${q.user === identity.id ? '（我）' : ''}</strong>
         <small>${esc(q.title)}${q.duet?' · 合唱':''}${q.semitones ? ' · ' + pitchLabel(q.semitones) : ''}</small>
       </div>
-      ${i === 0 && (q.user === identity.id || manages()) && !state.live ? '<button class="primary" data-action="start">准备上麦</button>' : ''}
+      ${i === 0 && (q.user === identity.id || manages()) && !state.live ? '<button class="primary" data-action="start">上麦</button>' : ''}
     </div>
     ${manages() ? `<div class="queue-item-actions">
       <button class="secondary" data-action="movequeue" data-id="${q.id}" data-direction="-1" ${i === 0 ? 'disabled' : ''}>上移</button>
       <button class="secondary" data-action="movequeue" data-id="${q.id}" data-direction="1" ${i === state.queue.length-1 ? 'disabled' : ''}>下移</button>
-      <button class="quiet" data-action="skip" data-id="${q.id}">移出队列</button>
+      <button class="quiet" data-action="skip" data-id="${q.id}">移出</button>
       ${isAdmin() && !state.localOwner ? `<button class="quiet danger" data-action="delete-song" data-song="${q.song}">删除歌曲</button>` : ''}
     </div>` : ''}
   </div>`).join('');
 
   return `<div class="stack queue-items ${entries ? '' : 'queue-empty'}">
-    ${entries || `<div class="empty-state">${icon('queue')}还没有人排麦</div>`}
+    ${entries || '<p class="empty-state">还没有人排麦</p>'}
     <div class="song-center-actions">
       ${queued ? '<button class="secondary" data-action="unqueue">取消我的排麦</button>'
-        : isSinger() ? '<span class="muted">你正在舞台演唱中</span>'
-        : state.party.status === 'active' ? '<button class="primary" data-action="pick-songs">选歌上麦</button>' : ''}
+        : isSinger() ? '<span class="muted">你正在唱歌</span>'
+        : state.party.status === 'active' ? '<button class="primary" data-action="pick-songs">点歌</button>' : ''}
     </div>
   </div>`;
 }
 
 const songCollator = new Intl.Collator('zh-Hans-CN-u-co-pinyin', {numeric: true, sensitivity: 'base'});
+const songStatus = {queued: '等待处理', processing: '正在处理', separating: '正在分离伴奏', aligning: '正在对齐歌词', needs_key: '需要歌曲密钥', failed: '处理失败'};
+
+// One list for picking and for managing. A ready song is one tap away from the microphone.
 function songRows() {
   const pieces = songSearch.toLocaleLowerCase().trim().split(/\s+/).filter(Boolean);
   const songs = state.songs.filter(song => song.filename !== 'desktop-audio' && pieces.every(piece =>
     [song.title, song.artist, song.tags].some(value => String(value || '').toLocaleLowerCase().includes(piece))));
   songs.sort((a, b) => songSort === 'az' ? songCollator.compare(a.title, b.title) || b.created - a.created
     : songSort === 'old' ? a.created - b.created : b.created - a.created);
-  if (!songs.length) return `<p class="empty-state">${icon('music')}${pieces.length ? '没有找到匹配的歌曲' : '曲库里还没有歌'}</p>`;
-  const canPick = !songPicking && !isSinger() && state.party.status === 'active' && !state.queue.some(q => q.user === identity.id);
-  return songs.map(song => {
+  const active = state.party.status === 'active';
+  const canPick = active && !isSinger() && !state.queue.some(q => q.user === identity.id);
+  const note = canPick || !active ? '' : `<p class="muted song-note">${isSinger() ? '你正在唱歌，唱完再点下一首。' : '你已经在排麦了，取消后可以重新点歌。'}</p>`;
+  const rows = songs.map(song => {
     const editable = canEditSong(state.localOwner?'audience':member()?.role, identity.id, song, state.party.id);
     const recoverable = song.status === 'failed' || (song.status === 'queued' && song.retry_at > Date.now());
-    const subtitle = [song.artist, song.tags, song.detail || ({
-      ready: fmt(song.duration), queued: '等待处理', processing: '正在处理',
-      separating: '正在分离', aligning: '正在对齐歌词', needs_key: '等待歌曲密钥', failed: '处理失败',
-    }[song.status] || song.status)].filter(Boolean).join(' · ');
-    const title = songPicking && song.status === 'ready'
-      ? `<label><span><input type="radio" name="song-choice" value="${song.id}" ${!selectedDesktop && selectedSong === song.id ? 'checked' : ''}>${esc(song.title)}</span></label>`
-      : `<strong>${esc(song.title)}</strong>`;
-    return `<div class="lineitem song-item" data-song-row="${song.id}" data-status="${esc(song.status)}">
-      <div class="lineitem-main">${title}<small>${esc(subtitle)}</small></div>
-      <div class="lineitem-buttons">
-        ${song.status === 'ready' && canPick ? `<button class="secondary" data-action="enqueue" data-song="${song.id}">${icon('plus')}点歌</button>` : ''}
-        ${song.status === 'ready' && isAdmin() && editable ? `<button class="quiet" data-action="edit-song" data-song="${song.id}">编辑</button>` : ''}
-        ${song.status === 'ready' && editable ? `<button class="quiet" data-action="lyrics" data-song="${song.id}">歌词</button>` : ''}
-        ${song.status === 'ready' && editable && song.guide_ready ? `<button class="quiet" data-action="align" data-song="${song.id}">AI 对齐</button>` : ''}
-        ${song.status === 'needs_key' && editable ? `<button class="secondary" data-action="key" data-song="${song.id}">补密钥</button>` : ''}
-        ${recoverable ? `<button class="secondary" data-action="retry" data-song="${song.id}">${song.retry_at > Date.now() ? '立即重试' : '恢复处理'}</button>` : ''}
-        ${canDeleteSong(member()?.role) && editable ? `<button class="quiet danger" data-action="delete-song" data-song="${song.id}" aria-label="删除歌曲《${esc(song.title)}》">删除</button>` : ''}
-      </div>
+    const ready = song.status === 'ready';
+    const detail = [song.artist, song.tags, song.detail || (ready ? '' : songStatus[song.status] || song.status)].filter(Boolean).join(' · ');
+    const main = `<span class="song-name">${esc(song.title)}</span>${detail ? `<small>${esc(detail)}</small>` : ''}`;
+    const manage = editable && (ready || canDeleteSong(member()?.role));
+    const open = manage && managedSong === song.id;
+    return `<div class="song-item" data-song-row="${song.id}" data-status="${esc(song.status)}">
+      ${ready && canPick
+        ? `<button type="button" class="song-main" data-action="enqueue" data-song="${song.id}">${main}</button>`
+        : `<div class="song-main">${main}</div>`}
+      ${ready ? `<span class="song-time">${fmt(song.duration)}</span>` : ''}
+      ${song.status === 'needs_key' && editable ? `<button type="button" class="secondary" data-action="key" data-song="${song.id}">补密钥</button>` : ''}
+      ${recoverable ? `<button type="button" class="secondary" data-action="retry" data-song="${song.id}">${song.retry_at > Date.now() ? '立即重试' : '恢复处理'}</button>` : ''}
+      ${manage ? `<button type="button" class="icon-button song-more" data-action="song-options" data-song="${song.id}" aria-expanded="${open}" aria-label="管理《${esc(song.title)}》" title="管理">${icon('more')}</button>` : ''}
+      ${open ? `<div class="song-manage">
+        ${ready && isAdmin() ? `<button type="button" class="quiet" data-action="edit-song" data-song="${song.id}">编辑</button>` : ''}
+        ${ready ? `<button type="button" class="quiet" data-action="lyrics" data-song="${song.id}">歌词</button>` : ''}
+        ${ready && song.guide_ready ? `<button type="button" class="quiet" data-action="align" data-song="${song.id}">AI 对齐</button>` : ''}
+        ${canDeleteSong(member()?.role) ? `<button type="button" class="quiet danger" data-action="delete-song" data-song="${song.id}" aria-label="删除歌曲《${esc(song.title)}》">删除</button>` : ''}
+      </div>` : ''}
     </div>`;
   }).join('');
+  const own = desktopCapable && canPick ? `<div class="song-item own-audio"><button type="button" class="song-main" data-action="enqueue-desktop">
+    <span class="song-name">用电脑正在播放的声音当伴奏</span></button></div>` : '';
+  return note + (rows || `<p class="empty-state">${pieces.length ? '没有找到这首歌' : '曲库里还没有歌，先上传一首吧'}</p>`) + own;
 }
 
 function songsMarkup() {
   return `<div class="song-picker">
     <div class="song-toolbar">
-      <input id="song-search" type="search" aria-label="搜索曲库" placeholder="搜索曲名、歌手或标签" maxlength="80" value="${esc(songSearch)}">
-      <select id="song-sort" aria-label="曲库排序">${[['new', '最新上传'], ['old', '最早上传'], ['az', '曲名 A–Z']].map(([key, label]) =>
+      <input id="song-search" type="search" aria-label="搜索曲库" placeholder="搜索歌名或歌手" maxlength="80" autocomplete="off" value="${esc(songSearch)}">
+      <select id="song-sort" aria-label="排序">${[['new', '最新'], ['old', '最早'], ['az', '按歌名']].map(([key, label]) =>
         `<option value="${key}" ${key === songSort ? 'selected' : ''}>${label}</option>`).join('')}</select>
+      ${state.party.status === 'active' ? `<button type="button" class="secondary" data-action="upload">${icon('upload')}上传</button>` : ''}
     </div>
-    ${state.party.status === 'active' ? `<div class="upload-actions"><button class="secondary" data-action="upload">${icon('upload')}上传新歌</button>
-      ${folderUploadAvailable ? `<button class="secondary" data-action="batch-upload">${icon('folder')}批量上传</button>` : ''}</div>` : ''}
-    ${songPicking && desktopCapable ? `<label class="desktop-option"><span><input type="radio" name="song-choice" value="desktop" ${selectedDesktop ? 'checked' : ''}>以本机系统音频作为伴奏</span><input id="desktop-title" maxlength="80" placeholder="填写歌曲名称" value="${esc(desktopTitle)}"></label>` : ''}
-    <div class="song-list stack" id="song-list">${songRows()}</div>
-    ${songPicking ? '<button class="primary song-confirm" data-action="confirm-song">下一步 · 选择唱法和升降调</button>' : ''}
+    <div class="song-list" id="song-list">${songRows()}</div>
   </div>`;
-}
-
-function updateSongChoice() {
-  const button = root.querySelector('.song-confirm');
-  if (!button) return;
-  const chosen = root.querySelector('.song-picker input[name=song-choice]:checked');
-  const desktop = chosen?.value === 'desktop';
-  button.disabled = !chosen || (desktop && !desktopTitle.trim());
-  button.textContent = !chosen ? '请选择一首歌' : desktop
-    ? (button.disabled ? '请填写歌曲名称' : '下一步，确认共享音频')
-    : '下一步，确认升降调';
 }
 
 function peopleMarkup() {
   const order = m => m.role === 'host' ? 0 : m.id === state.live?.user ? 1 : m.role === 'admin' ? 2 : 3;
   const people = [...state.members].sort((a, b) => order(a) - order(b));
-  return `<div class="person-grid">${people.map(m =>
+  return `<div class="people">${people.map(m =>
     `<button type="button" class="person ${m.online ? '' : 'offline'}" data-action="person" data-user="${m.id}">
-      ${avatar(m.name, m.role === 'host' ? 'mint' : m.role === 'admin' ? 'yellow' : '', m.avatar)}
-      <span>${esc(m.name)}</span>
-      <span class="role-badge">${m.muted ? '已禁言' : m.role === 'host' ? '主持人' : m.id === state.live?.user ? '演唱中' : m.role === 'admin' ? '管理员' : m.online ? '在线' : '离线'}</span>
+      ${avatar(m.name, '', m.avatar)}
+      <span class="person-name">${esc(m.name)}${m.id === identity.id ? '（我）' : ''}</span>
+      <span class="person-role">${m.muted ? '已禁言' : m.role === 'host' ? '主持人' : m.id === state.live?.user ? '演唱中' : m.role === 'admin' ? '管理员' : m.online ? '' : '离线'}</span>
     </button>`
   ).join('')}</div>`;
 }
 
 function giftMarkup() {
   return `<form class="stack" data-form="gift">
-    <div class="gift-balance-card">
-      <span class="muted">我的憨币余额</span>
-      <strong class="money" id="gift-balance">${state.balance}</strong>
-    </div>
-    <label>送给哪位演唱者<select name="target" id="gift-target">${state.performances.map((p, index) =>
+    <label>送给<select name="target" id="gift-target">${state.performances.map((p, index) =>
       `<option value="${p.id}" ${p.id === panel.target ? 'selected' : ''}>${esc(p.name)} · ${esc(p.title)}｜第${state.performances.length - index}首 · ${p.id === state.live?.id ? '正在唱' : new Date(p.started).toLocaleTimeString('zh-CN', {hour: '2-digit', minute: '2-digit', second: '2-digit'})}</option>`
     ).join('')}</select></label>
     <div class="gift-grid">${giftNames.map((name, i) =>
@@ -1530,10 +1540,19 @@ function giftMarkup() {
         ${icon(giftIcons[i])}<span>${name}</span><span class="muted">${money[i]} 币</span>
       </button>`
     ).join('')}</div>
+    <div class="gift-balance"><span>我的憨币</span><strong class="money" id="gift-balance">${state.balance}</strong></div>
     <div class="gift-submit stack">
-      <button class="primary" ${state.party.status === 'ended' ? 'disabled' : ''}>确认送出（<span id="gift-total">${money[panel.kind]}</span> 憨币）</button>
+      <button class="primary" ${state.party.status === 'ended' ? 'disabled' : ''}>送出（<span id="gift-total">${money[panel.kind]}</span> 憨币）</button>
     </div>
   </form>`;
+}
+
+// Presence, balance and tuning updates do not change the song rows. Keep
+// input focus and expanded controls intact on a large, unchanged catalogue.
+function songListRevision() {
+  if (!state.catalogKey) return null;
+  return [state.catalogKey, state.party.status, member()?.role, state.localOwner,
+    isSinger(), state.queue.some(q => q.user === identity.id)].join(':');
 }
 
 function refreshPanel() {
@@ -1553,9 +1572,10 @@ function refreshPanel() {
   }
   if (panel.name === 'queue') body.innerHTML = queueMarkup();
   if (panel.name === 'songs') {
-    const list = document.getElementById('song-list');
-    if (list) { const top = list.scrollTop; list.innerHTML = songRows(); list.scrollTop = top; }
-    updateSongChoice();
+    const revision = songListRevision();
+    if (revision && revision === panel.songRevision) return;
+    panel.songRevision = revision;
+    paintSongs();
   }
   if (panel.name === 'people') body.innerHTML = peopleMarkup();
   if (panel.name === 'gift') {
@@ -1565,10 +1585,18 @@ function refreshPanel() {
   focusControl(body, focus);
 }
 
-async function copy(text) {
+function paintSongs() {
+  const list = document.getElementById('song-list');
+  if (!list) return;
+  const top = list.scrollTop;
+  list.innerHTML = songRows();
+  list.scrollTop = top;
+}
+
+async function copy(text, message = '已复制到剪贴板') {
   try {
     await navigator.clipboard.writeText(text);
-    notify('已复制到剪贴板');
+    notify(message);
   } catch {
     const el = document.createElement('textarea');
     el.value = text;
@@ -1578,7 +1606,7 @@ async function copy(text) {
     el.select();
     document.execCommand('copy');
     el.remove();
-    notify('已复制到剪贴板');
+    notify(message);
   }
 }
 
@@ -1620,7 +1648,6 @@ root.addEventListener('submit', event => {
   const form = event.target;
   if (!form.dataset.form) return;
   event.preventDefault();
-  if (form.closest('.home-card') && !document.getElementById('nickname').reportValidity()) return;
   const button = event.submitter || form.querySelector('button[type=submit],button:not([type])');
   if (button?.disabled) return;
   if (button) button.disabled = true;
@@ -1629,6 +1656,22 @@ root.addEventListener('submit', event => {
 
 async function handleForm(form,submitter) {
   const data = new FormData(form), type = form.dataset.form;
+  if (type === 'rename') {
+    if (state) throw new Error('请回到首页修改昵称');
+    const name = String(data.get('nickname') || '').trim();
+    if (!name) throw new Error('昵称不能为空');
+    const result = await api('me/name', {method:'POST', body:{name}});
+    if (result.id !== identity?.id) return;
+    profileRevision++;
+    identity.name = result.name;
+    localStorage.setItem('han.identity', JSON.stringify(identity));
+    if (member()) member().name = result.name;
+    if (form.isConnected) closePanel();
+    if (state) drawRoom();
+    else paintProfileName();
+    notify('昵称已更新');
+    return;
+  }
   if (type === 'avatar') {
     const submit = form.querySelector('[type=submit]');
     submit.disabled = true;
@@ -1686,7 +1729,15 @@ async function handleForm(form,submitter) {
   if (type === 'create') {
     await ensureIdentity(form);
     const p = await api('parties', {method: 'POST', body: {name: data.get('name'),visibility:data.get('visibility'),password:data.get('password')}});
+    closePanel();
     await enter(p.code);
+    return;
+  }
+  if (type === 'admin-login') {
+    await ensureIdentity(form);
+    closePanel();
+    await drawHome();
+    notify('已登录为管理员');
     return;
   }
   if (type === 'join') {
@@ -1704,10 +1755,8 @@ async function handleForm(form,submitter) {
     return;
   }
   if (type === 'upload') {
-    const original = data.get('original'), backing = data.get('backing'), source = original?.size ? original : backing;
-    if (!source?.size) throw new Error(data.get('source_mode') === 'backing' ? '请选择伴奏' : '请选择原唱文件');
-    for (const f of ['original', 'backing', 'reference']) if (data.get(f)?.size > 300 * 1024 * 1024) throw new Error('单文件不能超过300MB');
-    for (const f of ['original', 'backing', 'reference']) if (!data.get(f)?.size) data.delete(f);
+    data.set('autoLyrics', form.elements.namedItem('autoLyrics').checked ? '1' : '0');
+    setUploadSource(data, data.get('source_mode'), form.querySelector('#upload-source-file').files[0]);
     const progress = document.getElementById('upload-progress');
     progress.hidden = false;
     let result;
@@ -1808,6 +1857,8 @@ const PRESETS = {
 };
 
 async function doAction(action, button) {
+  if (action === 'voice' || action === 'mic-clips') return showPanel(action);
+  if (action.startsWith('voice-')) return voiceUI.act(action, button);
   if(action==='retry-backups'){await backups?.retry();return;}
   if (action === 'toggle-theme') {
     const next = isDarkTheme() ? 'light' : 'dark';
@@ -1816,23 +1867,20 @@ async function doAction(action, button) {
     syncTheme();
     return;
   }
-  if(action==='refresh-rooms'){await showDirectory();return;}
-  if(action==='enter-room'){await enter({roomId:button.dataset.id});return;}
-  if (action === 'home-tab') {
-    homeTab = button.dataset.tab;
-    root.querySelectorAll('.home-tabs [role="tab"]').forEach(tab => {
-      tab.setAttribute('aria-selected', String(tab === button));
-      tab.tabIndex = tab === button ? 0 : -1;
-    });
-    root.querySelectorAll('.home-card [data-form]').forEach(form => {
-      form.hidden = form.dataset.form !== homeTab;
-    });
-    showDirectory();
+  if(action==='refresh-rooms'){await showDirectory(true);return;}
+  if (action === 'enter-room' || action === 'joincode') {
+    const nickname = document.getElementById('nickname');
+    if (nickname && !nickname.reportValidity()) return;
+    await enter(action === 'enter-room' ? {roomId:button.dataset.id} : button.dataset.code);
     return;
   }
-  if (action === 'library') { await showPanel('songs', {pick: false}); return; }
-  if (action === 'monitor' && button.closest('.stage-tools')) { await showPanel('monitor', {fromStage:true}); return; }
-  if (action === 'pick-songs') { await showPanel('songs', {pick: true}); return; }
+  if (action === 'pick-songs') { managedSong = null; await showPanel('songs'); return; }
+  if (action === 'song-options') {
+    managedSong = managedSong === button.dataset.song ? null : button.dataset.song;
+    paintSongs();
+    document.querySelector(`#song-list [data-action="song-options"][data-song="${CSS.escape(button.dataset.song)}"]`)?.focus();
+    return;
+  }
   if (action === 'guide-start') { await tutorial.start(); return; }
   if (action === 'guide-familiar') {
     await api('onboarding', {method: 'POST', body: {result: 'familiar'}});
@@ -1868,8 +1916,10 @@ async function doAction(action, button) {
     return;
   }
   if (action === 'edit-song') { await showPanel(action, {song: button.dataset.song}); return; }
-  if (['chat', 'songs', 'upload', 'batch-upload', 'queue', 'people', 'menu', 'monitor', 'guide-levels', 'avatar', 'tune', 'gift', 'rank', 'ai', 'recordings', 'downloads', 'restore', 'identity', 'finish', 'endparty', 'mictest', 'atmosphere-test', 'separation-helpers'].includes(action)) {
+  if (['chat', 'songs', 'upload', 'batch-upload', 'queue', 'people', 'menu', 'monitor', 'guide-levels', 'avatar', 'rename', 'tune', 'gift', 'ai', 'recordings', 'downloads', 'restore', 'identity', 'finish', 'endparty', 'mictest', 'atmosphere-test', 'separation-helpers', 'create-room', 'admin-login'].includes(action)) {
+    const fromMenu = !!button?.closest('.menu-layer');
     await showPanel(action);
+    if (fromMenu && panel?.name === action) panelOrigin = 'menu';
     return;
   }
   if (action === 'helper-refresh') { await drawSeparationHelpers(); return; }
@@ -1904,22 +1954,25 @@ async function doAction(action, button) {
     await drawSeparationHelpers();
     return;
   }
+  if (action === 'dismiss') {
+    if (panel?.audioUrl) URL.revokeObjectURL(panel.audioUrl);
+    closePanel();
+    return;
+  }
   if (action === 'close') {
-    if (panel?.name === 'monitor' && panel.fromStage) { closePanel(); return; }
-    if (state && ['monitor','avatar'].includes(panel?.name)) { await showPanel('menu'); return; }
-    if (['record-preview','record-mv'].includes(panel?.name)) {
+    if (['record-preview','record-mv','record-sync'].includes(panel?.name)) {
       panel={name:'downloads',tab:'recordings'};
       await drawDownloads();
       return;
     }
     if (panel?.name === 'stickers') { await backFromStickers(); return; }
-    if (panel?.name === 'confirm-song') { await showPanel('songs', {pick: true}); return; }
     if (panel?.name === 'delete-song') { await showPanel(panel.previous); return; }
     if (panel?.audioUrl) URL.revokeObjectURL(panel.audioUrl);
+    const parent = state && (panelParents[panel?.name] || (panel?.name !== panelOrigin && panelOrigin));
+    if (parent) { await showPanel(parent); return; }
     closePanel();
     return;
   }
-  if (action === 'finish-mic-practice') { await showPanel('monitor'); return; }
   if (action === 'joincode') { await enter(button.dataset.code); return; }
   if (action === 'togglemic') { await engine.toggleMic(); await showPanel('monitor'); return; }
   if (action === 'unqueue') { await act('unqueue'); engine.stopDesktop(); closePanel(); notify('已取消排麦'); return; }
@@ -1934,24 +1987,26 @@ async function doAction(action, button) {
     notify(engine.duetMode==='live'?'只在你这里听到搭档实唱，网络可能有延迟':'搭档独唱时听原唱，合唱句只听伴奏');
     return;
   }
-  if (action === 'confirm-song') {
+  if (action === 'enqueue' || action === 'enqueue-desktop') {
     if (state.queue.some(q => q.user === identity.id)) throw new Error('你已排麦，请先取消原来的排麦');
     if (isSinger()) throw new Error('你已在麦上');
-    const title = selectedDesktop ? desktopTitle.trim() : state.songs.find(s => s.id === selectedSong && s.status === 'ready')?.title;
-    if (!title) throw new Error(selectedDesktop ? '请填写歌曲名' : '请选择一首歌曲');
-    confirmSelection = {song: selectedSong, desktop: selectedDesktop, title};
+    const desktop = action === 'enqueue-desktop';
+    const song = desktop ? null : state.songs.find(s => s.id === button.dataset.song && s.status === 'ready');
+    if (!desktop && !song) throw new Error('这首歌现在不能点，请换一首');
+    confirmSelection = {song: song?.id, desktop, title: song?.title};
     const direct = !state.live && !state.queue.length;
     panel = {name: 'confirm-song'};
-    layer(direct ? '上麦确认' : '排麦确认', `<div class="song-confirmation">
-      <div class="song-confirmation-main">
-        <p>以《${esc(title)}》${direct ? '直接上麦' : '加入排麦'}？</p>
-        ${selectedDesktop
-          ? '<div class="notice">上麦后立即录制人声和共享的系统声音，全房可听。你和有权限的管理员可以下载。请先关闭其他应用的提示音。</div>'
-          : `<label>演唱方式<select id="song-mode"><option value="solo">独唱</option><option value="duet" ${state.songs.find(s=>s.id===selectedSong)?.guide_ready?'':'disabled'}>双人合唱 · 上麦后分句</option></select></label><small>播放时自动开麦录音，全房可听。准备和暂停时静音。录音由演唱者（合唱发起人）和有权限的管理员下载。</small><label>升降调<select id="song-pitch">${Array.from({length: 13}, (_, i) => i - 6).map(value => `<option value="${value}" ${value === 0 ? 'selected' : ''}>${pitchLabel(value)}</option>`).join('')}</select></label>`}
-      </div>
+    layer(direct ? '上麦' : '排麦', `<div class="song-confirmation">
+      ${desktop
+        ? `<label>歌曲名称<input id="desktop-title" maxlength="80" placeholder="这首歌叫什么" required></label>
+          <p class="muted">上麦后马上开始录音，全房都能听到。请先关掉其他应用的提示音。</p>`
+        : `<p class="confirm-song-title">${esc(song.title)}</p>
+          <label>演唱方式<select id="song-mode"><option value="solo">独唱</option><option value="duet" ${song.guide_ready ? '' : 'disabled'}>双人合唱（上麦后分句）</option></select></label>
+          <label>升降调<select id="song-pitch">${Array.from({length: 13}, (_, i) => i - 6).map(value => `<option value="${value}" ${value === 0 ? 'selected' : ''}>${pitchLabel(value)}</option>`).join('')}</select></label>
+          <p class="muted">开始播放后自动开麦并录音，全房都能听到。</p>`}
       <div class="confirm-actions">
-        <button class="quiet" data-action="close">返回重选</button>
-        <button class="primary" data-action="confirm-enqueue">确认</button>
+        <button type="button" class="secondary" data-action="close">换一首</button>
+        <button type="button" class="primary" data-action="confirm-enqueue">${direct ? '上麦' : '排麦'}</button>
       </div>
     </div>`, 'confirm-song');
     return;
@@ -1959,6 +2014,12 @@ async function doAction(action, button) {
   if (action === 'confirm-enqueue') {
     const chosen = confirmSelection;
     if (!chosen || button.dataset.busy) return;
+    if (chosen.desktop) {
+      const field = document.getElementById('desktop-title');
+      chosen.title = field.value.trim();
+      if (!chosen.title) { field.value = ''; field.reportValidity(); return; }
+    }
+    const label = button.textContent;
     button.dataset.busy = '1';
     button.disabled = true;
     try {
@@ -1979,15 +2040,9 @@ async function doAction(action, button) {
       throw e;
     } finally {
       button.disabled = false;
-      button.textContent = '确认';
+      button.textContent = label;
       delete button.dataset.busy;
     }
-    return;
-  }
-  if (action === 'enqueue') {
-    selectedSong = button.dataset.song;
-    selectedDesktop = false;
-    await doAction('confirm-song', button);
     return;
   }
   if (action === 'start') { await engine.ensureMic(); await act('start'); closePanel(); return; }
@@ -2026,7 +2081,7 @@ async function doAction(action, button) {
     document.getElementById('gift-total').textContent = money[panel.kind];
     return;
   }
-  if (action === 'invite') { await copy(new URL('?room=' + state.party.code, base).href); return; }
+  if (action === 'invite') { await copy(new URL('?room=' + state.party.code, base).href, '邀请链接已复制，发给朋友就能进来'); return; }
   if (action === 'copyidentity') { await copy(identity.token); return; }
   if (action === 'calibrate') {
     button.disabled = true;
@@ -2058,13 +2113,6 @@ async function doAction(action, button) {
   }
   if (action === 'resetdevice') { engine.resetDeviceDelay(); await showPanel('monitor'); return; }
   if (action === 'resumesound') { await engine.ctx.resume(); notify('声音已恢复'); return; }
-  if (action === 'room-preset') {
-    const p = PRESETS[button.dataset.preset];
-    if (!p) return;
-    await act('tune', {values: p});
-    notify('已切换为「' + button.textContent + '」预设');
-    return;
-  }
   if (action === 'preset') {
     const p = PRESETS[button.dataset.preset], form = button.closest('form');
     for (const [k, v] of Object.entries(p)) {
@@ -2094,7 +2142,6 @@ async function doAction(action, button) {
     button.disabled = true;
     try {
       await act('delete-song', {song: button.dataset.song});
-      if (selectedSong === button.dataset.song) selectedSong = '';
       await showPanel(previous);
       notify('歌曲已移除，历史录音保留');
     } finally { if (button.isConnected) button.disabled = false; }
@@ -2251,7 +2298,6 @@ async function flushGuideVolume() {
 
 root.addEventListener('input', event => {
   const el = event.target;
-  if (el.name === 'adminKey' && el.form?.dataset.form === 'join') el.form.elements.admin.checked = !!el.value;
   if (el.dataset.guidePersonal !== undefined) {
     root.querySelectorAll('[data-guide-personal-output]').forEach(o => o.textContent = Math.round(Number(el.value) * 100) + '%');
     engine.setMonitor('guide', Number(el.value)).catch(e => notify(e.message));
@@ -2263,11 +2309,11 @@ root.addEventListener('input', event => {
     return;
   }
   if (['offsetMs','partnerOffsetMs'].includes(el.name) && el.form?.dataset.form === 'record-sync') el.form.querySelector('[name=mode]').value = 'manual';
-  if (el.id === 'song-search') { songSearch = el.value; document.getElementById('song-list').innerHTML = songRows(); updateSongChoice(); return; }
+  if (el.id === 'song-search') { songSearch = el.value; paintSongs(); return; }
   if (el.id === 'sticker-search') { renderStickers(); return; }
-  if (el.hasAttribute('data-tune') || el.hasAttribute('data-room-tune')) {
+  if (el.hasAttribute('data-tune')) {
     const value = Number(el.value);
-    if (el.hasAttribute('data-tune')) draftTuning = {...draftTuning, [el.name]: value};
+    draftTuning = {...draftTuning, [el.name]: value};
     el.closest('label').querySelector('output').textContent = formatMixValue(value, el.dataset.mixUnit);
   }
   if (el.dataset.monitor) {
@@ -2277,7 +2323,6 @@ root.addEventListener('input', event => {
     if (out) out.textContent = Math.round(val * 100) + '%';
   }
   if (el.closest('.chat-form')) draft = el.value;
-  if (el.id === 'desktop-title') { desktopTitle = el.value; updateSongChoice(); }
 });
 
 async function loadLyricsFile(control) {
@@ -2316,22 +2361,10 @@ root.addEventListener('change', event => {
     }).finally(() => { if (control.isConnected) control.disabled = false; });
     return;
   }
-  if (control.hasAttribute('data-room-tune')) {
-    const name = control.name;
-    act('tune', {values: {[name]: Number(control.value)}}).catch(error => {
-      if (control.isConnected) {
-        control.value = state.tuning[name] ?? mixDefaults[name];
-        control.closest('label').querySelector('output').textContent = formatMixValue(Number(control.value), control.dataset.mixUnit);
-      }
-      notify(error.message);
-    });
-    return;
-  }
   if (control.id === 'song-sort') {
     songSort = control.value;
     localStorage.setItem('han.song-sort', songSort);
-    document.getElementById('song-list').innerHTML = songRows();
-    updateSongChoice();
+    paintSongs();
     return;
   }
   if (control.id === 'lyric-count') {
@@ -2352,22 +2385,16 @@ root.addEventListener('change', event => {
     return;
   }
   if (control.id === 'upload-source-mode') {
-    const backing = control.value === 'backing', form = control.form;
+    const backing = control.value !== 'original', form = control.form;
     const file = form.querySelector('#upload-source-file'), reference = form.querySelector('[name="reference"]');
     file.name = backing ? 'backing' : 'original';
-    form.querySelector('#upload-source-label').textContent = backing ? '伴奏文件' : '原唱文件';
-    form.querySelector('#upload-source-note').hidden = backing;
+    form.querySelector('#upload-source-label').textContent = backing ? '歌曲或伴奏文件' : '原唱文件';
     form.querySelector('#upload-reference-label').hidden = !backing;
     reference.disabled = !backing;
     return;
   }
   if (control.dataset.guidePersonal !== undefined) { engine.setMonitor('guide', Number(control.value)).catch(e => notify(e.message)); return; }
   if (control.dataset.guidePublic !== undefined) { scheduleGuideVolume(Number(control.value), true); return; }
-  if (control.name === 'song-choice') {
-    selectedDesktop = control.value === 'desktop';
-    selectedSong = selectedDesktop ? '' : control.value;
-    updateSongChoice();
-  }
   if (control.id === 'seek') act('seek', {position: Number(control.value)}).catch(e => notify(e.message));
   if (control.dataset.ear !== undefined) engine.setMonitor('ear', control.checked ? 0.5 : 0);
   if (control.id === 'gift-target') panel.target = control.value;
@@ -2461,10 +2488,12 @@ function offerStartupUpdate() {
 
 async function drawDownloads() {
   const current = panel;
-  const tabs = installed ? '' : `<div class="download-tabs" role="tablist" aria-label="下载分类"><button role="tab" aria-selected="${current.tab === 'recordings'}" data-action="downloadtab" data-tab="recordings">歌曲录音</button><button role="tab" aria-selected="${current.tab === 'software'}" data-action="downloadtab" data-tab="software">软件下载</button></div>`;
-  layer('下载中心', `<div class="downloads-toolbar">${tabs}<div class="version-strip" id="download-version">网页版本 ${VERSION}</div></div><div id="download-content" class="stack"></div>`, 'downloads');
+  const tabs = installed ? '' : `<div class="tabs" role="tablist" aria-label="下载分类"><button role="tab" aria-selected="${current.tab === 'recordings'}" data-action="downloadtab" data-tab="recordings">我的录音</button><button role="tab" aria-selected="${current.tab === 'software'}" data-action="downloadtab" data-tab="software">下载 App</button></div>`;
+  // The version only matters where an app is installed or about to be.
+  const versions = installed || current.tab === 'software';
+  layer(installed ? '我的录音' : '录音与下载', `${tabs}<div id="download-content" class="stack"></div>${versions ? `<div class="version-strip" id="download-version">网页版本 ${VERSION}</div>` : ''}`, 'downloads');
   const releaseRequest = api('downloads');
-  void showDownloadVersion(current, releaseRequest);
+  if (versions) void showDownloadVersion(current, releaseRequest);
   const content = document.getElementById('download-content');
   if (current.tab === 'software' && !installed) {
     content.innerHTML = '<p class="muted" role="status">正在读取安装包…</p>';
@@ -2473,26 +2502,26 @@ async function drawDownloads() {
       if (panel !== current || current.tab !== 'software') return;
       content.innerHTML = release.files.map(f =>
         `<a class="secondary package-download" href="${esc(new URL('downloads/' + f.name, apiBase).href)}" download="${esc(f.name)}"><span>${icon('download')} ${esc(f.platform)}</span><span class="muted">${(f.size / 1024 / 1024).toFixed(1)} MB</span></a>`
-      ).join('') + `<div class="notice">${release.files.length ? '' : '安装包正在准备。'}${esc(release.ios?.reason || '')}<br>安卓请用系统浏览器下载。换设备或安装前，先在原应用保存身份码、检查补传并导出重要作品。遇到签名不一致，请保留原应用，切勿直接卸载。</div>`;
+      ).join('') + `<p class="muted">${release.files.length ? '' : '安装包正在准备。'}${esc(release.ios?.reason || '')}<br>安卓请用系统浏览器下载。换设备或安装前，先在原应用保存身份码、检查补传并导出重要作品。遇到签名不一致，请保留原应用，切勿直接卸载。</p>`;
     } catch (e) { if (panel === current) content.textContent = e.message; }
     return;
   }
   if (!identity?.token) {
-    content.innerHTML = '<p class="muted">进入聚会或恢复身份后，即可下载自己的录音。</p><button class="secondary" data-action="restore">恢复身份</button>';
+    content.innerHTML = '<p class="muted">进入歌房或恢复身份后，就能下载自己的录音。</p><button class="secondary" data-action="restore">恢复身份</button>';
     return;
   }
   content.innerHTML = `${backupNotice()}<form class="record-filters" data-form="record-filters">
-    <label>曲目<input name="q" aria-label="按曲目搜索" placeholder="搜索歌曲名" maxlength="100" value="${esc(downloadFilters.q)}"></label>
-    <label>演唱者<select id="record-singer" name="singer" aria-label="按演唱者筛选"><option value="">全部演唱者</option></select></label>
-    <div class="record-filter-actions"><button class="primary" type="submit">筛选</button><button class="quiet" type="button" data-action="record-reset">重置</button><button class="icon-button" type="button" data-action="record-refresh" aria-label="刷新录音">${icon('refresh')}</button></div>
+    <input name="q" type="search" aria-label="按歌名搜索" placeholder="搜索歌名" maxlength="100" enterkeyhint="search" autocomplete="off" value="${esc(downloadFilters.q)}">
+    <select id="record-singer" name="singer" aria-label="按演唱者筛选" hidden><option value="">全部演唱者</option></select>
+    <button class="icon-button" type="button" data-action="record-refresh" aria-label="刷新录音" title="刷新">${icon('refresh')}</button>
   </form>
+  <div id="record-results" aria-live="polite"></div>
   <details class="notice">
-    <summary>演唱结束后 24 小时内可补传，72 小时内可下载</summary>
-    <p>可下载自己的录音，站点管理员可下载全部录音。到期后停止下载，文件另行定时清理。</p>
+    <summary>录音保留 72 小时</summary>
+    <p>演唱结束后 24 小时内可补传，72 小时内可下载。你能下载自己的录音，站点管理员能下载全部录音。到期后停止下载，文件另行定时清理。</p>
     <p>换设备前请保存身份码、确认同步并导出重要作品。身份码不能恢复只存在本机的片段。请勿先卸载或清理数据。</p>
     <button class="secondary" data-action="identity">保存我的身份码</button>
-  </details>
-  <div id="record-results" aria-live="polite"></div>`;
+  </details>`;
   paintBackupStatus();
   await loadRecordings();
 }
@@ -2507,21 +2536,38 @@ async function loadRecordings() {
     const singer = document.getElementById('record-singer');
     singer.innerHTML = '<option value="">全部演唱者</option>' + data.singers.map(s => `<option value="${esc(s.id)}">${esc(s.name)}</option>`).join('');
     singer.value = downloadFilters.singer;
-    results.innerHTML = `<div class="record-summary"><span class="muted">共 ${data.total} 段录音</span></div>` + (data.items.length ? data.items.map(p => {
-      const stamp = new Date(p.started).toLocaleString('zh-CN'), date = new Date(p.started);
+    singer.hidden = data.singers.length < 2 && !downloadFilters.singer;
+    const filtered = downloadFilters.q || downloadFilters.singer, several = !singer.hidden;
+    const short = {month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit'};
+    results.innerHTML = (filtered ? `<div class="record-summary"><span>找到 ${data.total} 段</span><button class="quiet" type="button" data-action="record-reset">清除筛选</button></div>` : '') + (data.items.length ? data.items.map(p => {
+      const date = new Date(p.started);
       const fileStamp = [date.getFullYear(), date.getMonth() + 1, date.getDate(), date.getHours(), date.getMinutes(), date.getSeconds()].map(n => String(n).padStart(2, '0')).join('-');
       const name = (p.name + '-' + p.title + '-' + fileStamp).replace(/[\\/:*?"<>|\x00-\x1f]/g, '_');
-      const button = (file, label) => `<button class="secondary" data-action="recordfile" data-performance="${esc(p.id)}" data-file="${file}" data-filename="${esc(name + '-' + label + file.slice(file.lastIndexOf('.')))}">${label}</button>`;
+      // The tag goes into the saved file's name; the label is what the button says.
+      const button = (file, tag, label = tag) => `<button class="secondary" data-action="recordfile" data-performance="${esc(p.id)}" data-file="${file}" data-filename="${esc(name + '-' + tag + file.slice(file.lastIndexOf('.')))}">${label}</button>`;
+      const vocal = p.captureFormat === 'f32le' && modernRecordingFormats ? 'vocal-original.wav' : 'vocal-original.flac';
+      const status = [(several ? p.name + '，' : '') + date.toLocaleString('zh-CN', short), ...p.expired ? ['已超过 72 小时保留期'] : !p.ended ? ['录制中，结束后可下载'] : [
+        fmt(p.seconds),
+        p.complete ? '' : p.missing ? '部分片段还在补传' : '正在收尾',
+        p.hasBacking && p.mixPending && !p.mixReady ? '混音准备中' : '',
+      ]];
+      if (p.alignment?.reason === 'no_effective_voice') status.push('未检测到有效人声');
+      if (p.expiresAt && !p.expired) status.push(new Date(p.expiresAt).toLocaleString('zh-CN', short) + ' 到期');
       return `<article class="record-card">
         <strong>${esc(p.title)}</strong>
-        <div class="muted">${esc(p.name)} · ${esc(stamp)}</div>
-        <div class="record-meta">${p.expired ? '已超过72小时保留期' : p.ended ? `${fmt(p.seconds)} · ${p.complete ? '原声已收齐' : p.missing ? '部分片段待补传' : '收尾待确认'}${p.hasBacking ? p.mixReady ? ' · 混音可试听' : p.mixPending ? ' · 混音准备中' : ' · 点试听生成混音' : ''}` : '录制中，结束后可下载'}${p.alignment?.reason === 'no_effective_voice' ? ' · 未检测到有效人声' : ''}${p.expiresAt && !p.expired ? ' · ' + esc(new Date(p.expiresAt).toLocaleString('zh-CN')) + '到期' : ''}</div>
+        <div class="record-meta">${esc(status.filter(Boolean).join(' · '))}</div>
         ${p.downloadable ? `<div class="record-buttons">
-          <button class="primary" data-action="record-preview" data-performance="${esc(p.id)}" data-mixed="${p.hasBacking}">${icon('headphones')}试听</button>
+          <button class="secondary" data-action="record-preview" data-performance="${esc(p.id)}" data-mixed="${p.hasBacking}">${icon('headphones')}试听</button>
+          ${p.hasBacking ? button('mix.mp3', 'MP3', '下载 MP3') : button(vocal, '原始人声', '下载人声')}
           <button class="secondary" data-action="record-mv" data-performance="${esc(p.id)}" data-title="${esc(p.title)}" data-author="${esc(p.name)}" data-avatar="${esc(p.avatar||'')}">生成 MV</button>
-          ${p.hasBacking && modernRecordingFormats ? button('mix.flac', '无损混音 FLAC') : ''}${p.hasBacking ? button('mix.mp3', 'MP3') : ''}${button(p.captureFormat === 'f32le' && modernRecordingFormats ? 'vocal-original.wav' : 'vocal-original.flac', '原始人声')}${p.hasBacking ? button('backing.flac', '伴奏') : ''}${p.hasBacking ? `<button class="quiet" data-action="record-sync" data-performance="${p.id}">同步校正</button>` : ''}</div>` : p.ended && !p.expired ? '<span class="muted">尚未收到人声</span>' : ''}
+          ${p.hasBacking ? `<details class="record-more"><summary>更多</summary><div>
+            ${modernRecordingFormats ? button('mix.flac', '无损混音 FLAC') : ''}${button(vocal, '原始人声')}${button('backing.flac', '伴奏')}
+            <button class="secondary" data-action="record-sync" data-performance="${p.id}">同步校正</button>
+          </div></details>` : ''}
+        </div>` : p.ended && !p.expired ? '<div class="record-meta">尚未收到人声</div>' : ''}
       </article>`;
-    }).join('') : '<div class="record-empty">没有符合条件的录音</div>') + `<div class="record-pager"><button class="secondary" data-action="record-page" data-page="${data.page - 1}" ${data.page <= 1 ? 'disabled' : ''}>上一页</button><span>${data.page} / ${data.pages}</span><button class="secondary" data-action="record-page" data-page="${data.page + 1}" ${data.page >= data.pages ? 'disabled' : ''}>下一页</button></div>`;
+    }).join('') : `<div class="record-empty">${filtered ? '没有符合条件的录音' : '还没有录音。唱完一首歌，它会出现在这里。'}</div>`)
+      + (data.pages > 1 ? `<div class="record-pager"><button class="secondary" data-action="record-page" data-page="${data.page - 1}" ${data.page <= 1 ? 'disabled' : ''}>上一页</button><span>${data.page} / ${data.pages}</span><button class="secondary" data-action="record-page" data-page="${data.page + 1}" ${data.page >= data.pages ? 'disabled' : ''}>下一页</button></div>` : '');
   } catch (e) {
     if (panel === current && request === recordRequest) results.innerHTML = '<p class="muted">' + esc(e.message) + '</p><button class="secondary" data-action="record-refresh">重试</button>';
   }
@@ -2643,8 +2689,8 @@ function paintComputeTasks(){
   const desktop=desktopCompute(),busy=!!computeShareState.running,localMV=!!movieType(),result=computeTaskResult;
   tasks.innerHTML=`${desktop?`<strong>歌曲分离</strong>${(result.songs||[]).map(song=>`<div class="record-card row">
     <strong>${esc(song.title)}</strong><button class="secondary" data-action="compute-separate" data-song="${esc(song.id)}"
-    data-server="${song.assigned==='server'?1:0}" ${song.assigned==='device'||busy?'disabled':''}>
-    ${busy?'持续共享中':song.assigned==='server'?'从服务器接手':song.assigned==='device'?'已有电脑接领':'本机分离'}</button></div>`).join('')||'<small class="muted">暂无待分离曲目</small>'}`:''}
+    data-server="${song.assigned==='server'?1:0}" ${song.assigned==='device'||busy||song.claimable===false?'disabled':''}>
+    ${song.assigned==='device'?'已由电脑接领':song.finishing?'正在收尾':song.claimable===false?'等待可领取':busy?'持续共享中':song.assigned==='server'?'从服务器接手':'本机分离'}</button></div>`).join('')||'<small class="muted">暂无待分离曲目</small>'}`:''}
     <strong>我的 MV</strong>${localMV?(result.movies||[]).map(item=>`<div class="record-card row"><strong>${esc(item.title)} · ${esc(item.ratio||(item.layout==='wide'?'横屏':'竖屏'))}</strong>
     <button class="secondary" data-action="compute-movie" data-performance="${esc(item.performance)}" data-layout="${esc(item.layout)}"
     ${busy||item.status.startsWith('local-')?'disabled':''}>${item.status.startsWith('local-')?'设备处理中':item.status==='rendering'?'从服务器接手':'本机生成'}</button></div>`).join('')||'<small class="muted">请先在歌曲录音里加入 MV 队列</small>':'<small class="muted">当前设备的系统组件不支持本机 MP4 编码，可使用服务器生成。</small>'}`;
@@ -2868,7 +2914,7 @@ root.addEventListener('click', event=>{
   const b=event.target.closest('#mic-button');
   if(!b||b.disabled||b.dataset.mode!=='toggle')return;
   if(event.detail && micGesture!=='toggle')return;
-  engine?.toggleMic().catch(e=>notify(e.message));
+  if (engine) voiceUI.toggle().catch(e=>notify(e.message));
 });
 root.addEventListener('pointerdown', event => {
   const b = event.target.closest('#mic-button');

@@ -26,11 +26,44 @@ MODEL_SHA256 = '8289784cda38543ff431add4070662813311a8cccfc0112ca82f76d9dba2b4ca
 MAX_TIMEOUT = 7200
 MAX_STALL = 600
 MIN_FREE = 3 * 1024 ** 3
+MAIN_PRIORITY_TTL = 8.0
+
+
+def cpu_timeout(source):
+    """Budget up to 30x real time for long tracks. No-progress cutoff stays separate."""
+    if os.name != 'posix':
+        return MAX_TIMEOUT
+    try:
+        with wave.open(str(source), 'rb') as stream:
+            duration = stream.getnframes() / stream.getframerate()
+        if 0 < duration <= 1800:
+            return max(MAX_TIMEOUT, int(duration * 30))
+    except (wave.Error, OSError, EOFError, ZeroDivisionError):
+        pass
+    return MAX_TIMEOUT
 
 
 def offline_slot(data):
     from media_slot import media_slot
     return media_slot(data,950)
+
+
+def live_audio_busy(data):
+    # Ignore a stale heartbeat after an unclean room-service shutdown.
+    try:
+        load = read_json(Path(data) / 'room-load.json')
+        at = now()
+        return -2000 <= at - load['at'] < 15000 and bool(load.get('active') or load.get('deferUntil', 0) > at)
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return False
+
+
+def main_priority_pending(data):
+    """True while the main service has finished tracks to convert or lyrics to align."""
+    try:
+        return time.time() - (Path(data) / '.main-media-priority').stat().st_mtime < MAIN_PRIORITY_TTL
+    except OSError:
+        return False
 
 
 def now():
@@ -124,7 +157,7 @@ class Worker:
         self.child = None
         self.current = None
         self.last_heartbeat = 0
-        self.coordination = Coordination(self.queue)
+        self.coordination = Coordination(self.queue, self.data / 'han-sing.sqlite')
 
     def heartbeat(self, force=False):
         if not force and time.monotonic() - self.last_heartbeat < 4:
@@ -186,6 +219,10 @@ class Worker:
         self.coordination.recover()
 
     def run_job(self, file, job):
+        if main_priority_pending(self.data) or live_audio_busy(self.data):
+            return False
+        if self.coordination.external_helper_available(job['song']):
+            return False
         with offline_slot(self.data) as available:
             if not available:
                 return False
@@ -247,12 +284,17 @@ class Worker:
                 raise ValueError('invalid log file')
             if self.stopping:
                 raise ValueError('worker stopping')
+            time_limit = cpu_timeout(source)
             started = time.monotonic()
             last_progress = started
             highest_progress = -1
             with log_file.open('w', encoding='utf-8') as log:
                 os.chmod(log_file, 0o600)
-                self.child = subprocess.Popen(args, stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.PIPE, start_new_session=(os.name == 'posix'))
+                env = os.environ.copy()
+                if os.name == 'posix':
+                    env['HAN_UVR_LOW_MEMORY'] = '1'
+                    env['HAN_UVR_WORK_CACHE'] = str(self.queue / '.cpu-windows')
+                self.child = subprocess.Popen(args, env=env, stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.PIPE, start_new_session=(os.name == 'posix'))
                 # The Linux server uses selector-safe nonblocking pipes. Reading
                 # bounded chunks also handles a child that writes no newline.
                 selector = selectors.DefaultSelector()
@@ -271,7 +313,14 @@ class Worker:
                             self.terminate_child()
                             job.update(state='queued', progress=0, stage='handoff', deferCpuUntil=0)
                             return
-                        if time.monotonic() - started > MAX_TIMEOUT:
+                        # Recheck the live room and device state after claiming.
+                        # A voluntary yield never spends a song retry.
+                        if (live_audio_busy(self.data) or main_priority_pending(self.data)
+                                or self.coordination.external_helper_available(job['song'])):
+                            self.terminate_child()
+                            job.update(state='queued', progress=0, stage='handoff', deferCpuUntil=0)
+                            return
+                        if time.monotonic() - started > time_limit:
                             job['error'] = '分离处理超时，请稍后重试'
                             self.terminate_child()
                             raise ValueError('separation timed out')

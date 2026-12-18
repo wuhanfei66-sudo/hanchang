@@ -2,7 +2,7 @@ const defaultSleep=ms=>new Promise(resolve=>setTimeout(resolve,ms));
 
 export function pickComputeTask(songs){
  if(!Array.isArray(songs))return null;
- const available=songs.filter(song=>song&&song.id&&song.assigned!=='device');
+ const available=songs.filter(song=>song&&song.id&&song.claimable!==false&&song.assigned!=='device');
  return available.find(song=>!song.assigned)||available.find(song=>song.assigned==='server')||null;
 }
 
