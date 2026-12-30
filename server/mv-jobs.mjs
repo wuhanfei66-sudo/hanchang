@@ -6,6 +6,7 @@ import {randomBytes} from 'node:crypto';
 import {hash, check} from './store.mjs';
 import {recordingExpired, RECORDING_TTL_MS} from '../shared/recording-policy.mjs';
 import {movieScene} from '../shared/mv-design.mjs';
+import {StorageGuard} from './storage-guard.mjs';
 
 export const leaseMs = 90000;
 export const maxMovieBytes = 320 * 1024 ** 2;
@@ -152,6 +153,14 @@ export async function processMovie(store,dataDir,job) {
   const result=store.run(`UPDATE recording_movies SET run=?,updated=?,attempts=attempts+1,status=CASE WHEN status='queued' THEN 'rendering' ELSE status END
     WHERE performance=? AND layout=? AND status=?`,run,now,job.performance,job.layout,job.status);
   if(!result.changes)return;
+  const guard=new StorageGuard(dataDir);
+  const lease=guard.reserve('mv-job',512*1024**2,{ttl:1300000,note:'movie '+job.performance});
+  if(!lease){
+    store.run(`UPDATE recording_movies SET status='queued',error='waiting space',run=NULL,attempts=MAX(0,attempts-1),updated=?
+      WHERE performance=? AND layout=? AND run=?`,Date.now(),job.performance,job.layout,run);
+    guard.close();
+    return;
+  }
   try {
     const {dir,configFile}=await prepareMovie(store,dataDir,job);
     const changes=store.run(`UPDATE recording_movies SET status='local-ready',updated=?
@@ -168,11 +177,15 @@ export async function processMovie(store,dataDir,job) {
     store.run(`UPDATE recording_movies SET status='ready',updated=? WHERE performance=? AND layout=? AND status='rendering' AND run=?`,
       Date.now(),job.performance,job.layout,run);
   }catch(error){
-    store.run(`UPDATE recording_movies SET status='failed',error=?,updated=?,lease=NULL,expires=NULL,owner=NULL
+    if(error.status===507){
+      store.run(`UPDATE recording_movies SET status='queued',error='waiting space',updated=?,lease=NULL,expires=NULL,owner=NULL,attempts=MAX(0,attempts-1)
+        WHERE performance=? AND layout=? AND run=? AND status IN ('rendering','local-preparing')`,Date.now(),job.performance,job.layout,run);
+    }else store.run(`UPDATE recording_movies SET status='failed',error=?,updated=?,lease=NULL,expires=NULL,owner=NULL
       WHERE performance=? AND layout=? AND run=? AND (status='rendering' OR (status='local-preparing' AND ?=0))`,
       error.status?error.message:'MV 生成失败，请重试',Date.now(),job.performance,job.layout,run,Number(!!error.stopped));
-    if(!error.stopped)console.warn('MV worker:',String(error.message).slice(0,220));
+    if(!error.stopped&&error.status!==507)console.warn('MV worker:',String(error.message).slice(0,220));
   }finally{
+    guard.release(lease.id);guard.close();
     fs.rmSync(path.join(movieFolder(dataDir,job.performance,job.layout),'mv.mp4'),{force:true});
   }
 }

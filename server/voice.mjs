@@ -29,7 +29,7 @@ export function voiceSnapshot(room, now = Date.now()) {
     continuous: seat.continuous, clip: seat.clip});
   }
  }
- return {unlimited: true, limit: LEGACY_ROOM_SIZE, seats};
+ return {unlimited: true, limit: LEGACY_ROOM_SIZE, seats,...(room?.voiceLevels?.size?{levels:Object.fromEntries(room.voiceLevels)}:{})};
 }
 
 function remove(room, user, client) {
@@ -39,6 +39,29 @@ function remove(room, user, client) {
 
 export function releaseVoice(room, client) {
  remove(room, client.user.id, client);
+}
+
+// Revocation is scoped to a single socket lease. An in-flight renewal must
+// not reclaim it. The next explicit click issues a fresh serial.
+export function closeChatMic(room,user,send,now=Date.now()) {
+ const seat=room?.talkers.get(user);
+ check(seat && allowed(room,user,seat,now),'该成员已关闭聊天麦克风',409);
+ const client=seat.client;
+ if(client){
+  client.closedVoiceId=seat.leaseId;
+  client.closedLegacy=seat.leaseId===undefined;
+ }
+ remove(room,user);
+ if(client)send(client,{type:'talk',enabled:false,seated:false,muted:false,clip:false,
+   leaseId:seat.leaseId,error:'管理员已关闭你的聊天麦克风，可以重新开麦或按住说话'});
+}
+
+export function setVoiceLevel(room,user,level){
+ check(Number.isInteger(level)&&level>=0&&level<=200,'语音音量需在 0～200% 之间');
+ check(room,'语音服务不可用',503);
+ room.voiceLevels??=new Map();
+ if(level===100)room.voiceLevels.delete(user);else room.voiceLevels.set(user,level);
+ room.voiceDirty=true;
 }
 
 export function clearVoice(room) {
@@ -131,9 +154,12 @@ export function handleTalk(room, client, input, rooms) {
  const reply = {type: 'talk', enabled: false, seated: false, muted: false, clip: false};
  if (Number.isSafeInteger(input.leaseId)) reply.leaseId = input.leaseId;
  if (!input.enabled) {
+  client.closedLegacy=false;
   releaseVoice(room, client);
   return reply;
  }
+ if ((client.closedVoiceId!==undefined && (reply.leaseId===undefined||reply.leaseId<=client.closedVoiceId)) ||
+     (client.closedLegacy && reply.leaseId===undefined)) return reply;
  try {
   check(room && room.encoder.ready, '声音服务暂不可用', 503);
   room.store.active(room.party);
@@ -172,6 +198,18 @@ export function receiveTalk(room, user, meta, data, client) {
  if (member.muted) {
   remove(room, user);
   return;
+ }
+ // Apply once before fan-out or sum-minus-self. Smooth over one packet,
+ // after speech detection. Never touch performance, tape or clip data.
+ if(!seat.clip){
+  const gain=(room.voiceLevels?.get(user)??100)/100, prior=seat.levelGain??gain;
+  if(gain!==1||prior!==1){
+   for(let i=0;i<values.length;i++){
+    const x=values[i]*(prior+(gain-prior)*(i+1)/values.length);
+    values[i]=Math.min(1,Math.max(-1,x));
+   }
+  }
+  seat.levelGain=gain;
  }
  // Keep private clip playback and sparse conversations in the original
  // path. Only admitted microphone input may participate in a room mix.

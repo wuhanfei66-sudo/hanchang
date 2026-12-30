@@ -44,7 +44,12 @@ def estimate(back,ref):
 
 if __name__=='__main__':
     folder=Path(sys.argv[1]);ref=Path(sys.argv[2])
-    back=envelope(folder/'backing.s16',folder/'backing-envelope.pcm',True)
+    # Prefer a playback cache when present; otherwise decode the canonical FLAC.
+    raw=folder/'backing.s16'
+    if raw.is_file():
+        back=envelope(raw,folder/'backing-envelope.pcm',True)
+    else:
+        back=envelope(folder/'backing.flac',folder/'backing-envelope.pcm')
     reference=envelope(ref,folder/'reference-envelope.pcm')
     result=estimate(back,reference)
     (folder/'reference-alignment.json').write_text(json.dumps(result,ensure_ascii=False),encoding='utf-8')

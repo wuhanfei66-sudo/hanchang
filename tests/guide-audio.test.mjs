@@ -13,6 +13,41 @@ function engine(){
  return {e,started,gain};
 }
 
+test('独唱默认 20% 只应用一次，暂停和跳转保留静音，新一首重置，无原唱或共享桌面不加载',async t=>{
+ const session=Object.getOwnPropertyDescriptor(globalThis,'sessionStorage');
+ Object.defineProperty(globalThis,'sessionStorage',{value:{getItem(){return null;}},configurable:true});
+ t.after(()=>{if(session)Object.defineProperty(globalThis,'sessionStorage',session);else delete globalThis.sessionStorage;});
+ const {e,gain}=engine();
+ let loads=0;
+ Object.assign(e,{lastPerf:'',userMuted:true,updateTracks(){},lease(){},flushBatch(){},serverNow:()=>1000,
+  backingBuffers:new Map([['song:0',{duration:120}]]),
+  async prepareGuide(){loads++;this.guideBuffers.set('song',{duration:120});}
+ });
+ const base={...e.state,members:[],tuning:{guide:.55}};
+ const update=(id,epoch,playing,extra={})=>e.syncState({...base,live:{...base.live,id,epoch,playing,...extra}});
+ await update('a',1,false);
+ assert.equal(e.monitor.guide,.2);assert.equal(gain.at(-1)[0],.2);assert.equal(loads,1);
+ await e.setMonitor('guide',.45);
+ await update('a',2,true);assert.equal(e.monitor.guide,.45);assert(e.guide);
+ await e.setMonitor('guide',0);
+ await update('a',3,false);await update('a',4,true);await update('a',5,true,{position:11});
+ assert.equal(e.monitor.guide,0);assert(!e.guide);assert.equal(loads,2);
+ await update('b',1,true);assert.equal(e.monitor.guide,.2);assert.equal(loads,3);
+ await update('c',1,true,{desktop:true});assert.equal(e.monitor.guide,0);assert.equal(loads,3);
+ base.songs[0].guide_ready=0;
+ await update('d',1,false);assert.equal(e.monitor.guide,0);assert.equal(loads,3);
+ assert.equal(e.state.tuning.guide,.55);
+});
+
+test('原唱先于伴奏加载完成时要等本首定位，不能提前播放',async()=>{
+ const {e,started}=engine();
+ e.anchor=null;
+ await e.setMonitor('guide',.2);
+ assert.equal(started.length,0);
+ e.anchor={performance:'performance',epoch:1,start:13,position:40};
+ e.syncGuide();assert.equal(started.length,1);assert.deepEqual(started[0].args,[13,40]);
+});
+
 test('个人原唱只连接歌手本机，开关不修改公共音量，暂停与跳转跟随伴奏锚点',async()=>{
  const {e,started}=engine();e.state.tuning={guide:0};await e.setMonitor('guide',.65);
  assert.equal(e.state.tuning.guide,0);assert.equal(started.length,1);assert.equal(started[0].destination,e.guideGain);assert(Math.abs(started[0].args[0]-12.025)<1e-9);assert(Math.abs(started[0].args[1]-22.025)<1e-9);
@@ -33,5 +68,5 @@ test('原唱公共音轨只在打开后加入节目，关闭后归零，不写�
 });
 
 test('开启个人原唱时上传与备份的采集人声仍是原始麦克风PCM',()=>{
- const prior=globalThis.sessionStorage;globalThis.sessionStorage={setItem(){}};try{const {e}=engine();e.monitor.guide=.65;e.state.live.position=0;e.micOn=true;e.talking=false;e.seq=0;e.batch=[];e.anchor={performance:'performance',epoch:1,start:12,position:0};e.serverNow=()=>2000;let uploaded;e.ws={readyState:1,bufferedAmount:0,send(b){uploaded=b;}};const raw=new Float32Array(960).fill(321/32768);e.captureBlock({pcm:raw.buffer,audioTime:12,rate:48000});const parsed=unpack(Buffer.from(uploaded));assert.equal(parsed.meta.kind,'vocal');assert.equal(parsed.meta.seq,0);assert.deepEqual(parsed.payload,Buffer.from(raw.buffer));assert.equal(e.batch.length,1);assert.deepEqual(Buffer.from(e.batch[0]),Buffer.from(uploaded));}finally{globalThis.sessionStorage=prior;}
+ const prior=globalThis.sessionStorage;globalThis.sessionStorage={setItem(){}};try{const {e}=engine();e.measurement={milliseconds:120};e.monitor.guide=.65;e.state.live.position=0;e.micOn=true;e.talking=false;e.seq=0;e.batch=[];e.anchor={performance:'performance',epoch:1,start:12,position:0};e.serverNow=()=>2000;let uploaded;e.ws={readyState:1,bufferedAmount:0,send(b){uploaded=b;}};const raw=new Float32Array(960).fill(321/32768);e.captureBlock({pcm:raw.buffer,audioTime:12,rate:48000});const parsed=unpack(Buffer.from(uploaded));assert.equal(parsed.meta.kind,'vocal');assert.equal(parsed.meta.seq,0);assert.deepEqual(parsed.payload,Buffer.from(raw.buffer));assert.equal(e.batch.length,1);assert.deepEqual(Buffer.from(e.batch[0]),Buffer.from(uploaded));}finally{globalThis.sessionStorage=prior;}
 });

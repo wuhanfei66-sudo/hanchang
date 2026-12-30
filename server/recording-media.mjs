@@ -9,6 +9,7 @@ import {recordingExpired,recordingExpiry} from '../shared/recording-policy.mjs';
 import {normalizeMovieDesign,validMovieLayout} from '../shared/mv-design.mjs';
 import {masterRevision} from './record-cache.mjs';
 import {activeMovieLease,movieInput,claimMovie,initMovies,maxMovieBytes,movie,movieCommand,movieFolder,queueMovie,returnMovie,uploadChunk} from './mv-jobs.mjs';
+import {markRecordingAccess} from './recording-inuse.mjs';
 
 function backgroundImage(value) {
  if (typeof value!=='string'||value.length>400000||!/^data:image\/jpeg;base64,[A-Za-z0-9+/]+={0,2}$/.test(value))return null;
@@ -56,6 +57,8 @@ export function installRecordingMedia(app,{store,dataDir,performance,summary,pre
    check(live,'本地任务已失效',409);
   }
   res.set('Cache-Control','private, no-store').type(pass.type);
+  const folder=path.join(dataDir,'recordings',pass.performance);
+  if(path.resolve(pass.file).startsWith(path.resolve(folder)+path.sep))markRecordingAccess(folder,res);
   if(req.query.download==='1')res.download(pass.file,pass.filename);
   else res.sendFile(pass.file);
  });

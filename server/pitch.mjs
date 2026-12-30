@@ -24,9 +24,11 @@ function complete(directory,song) {
 }
 
 export class PitchTracks {
-  constructor(dataDir, command) {
+  constructor(dataDir, command, {trackCache=null, guard=null}={}) {
     this.dataDir = dataDir;
     this.command = command;
+    this.trackCache = trackCache;
+    this.guard = guard;
     this.pending = null;
   }
 
@@ -51,10 +53,14 @@ export class PitchTracks {
     const source = songAudioDir(this.dataDir, song.id);
     const tracks = song.guide_ready ? ['backing', 'guide'] : ['backing'];
     const samples = Math.round(song.duration * 48000);
+    const reserveBytes = tracks.length * samples * 13;
     const capacity = fs.statfsSync(this.dataDir);
-    if (capacity.bavail * capacity.bsize < 1024 ** 3 + tracks.length * samples * 13) {
-      throw Object.assign(new Error('空间不足，暂时无法准备变调伴奏'), {status: 507});
+    if (capacity.bavail * capacity.bsize < 1024 ** 3 + reserveBytes ||
+        (this.guard && !this.guard.canReserve(reserveBytes))) {
+      throw Object.assign(new Error('服务器正在整理空间，变调伴奏将在空间恢复后自动继续'), {status: 507, code:'LOW_DISK'});
     }
+    if (this.trackCache) await this.trackCache.ensure(song, 0, tracks, {priority:'background'});
+    const pin = this.trackCache?.pin(song.id, 0) || null;
     fs.mkdirSync(path.dirname(directory), {recursive: true});
     const temporary = fs.mkdtempSync(path.join(path.dirname(directory), '.render-'));
     const pitch = 2 ** (semitones / 12);
@@ -89,8 +95,9 @@ export class PitchTracks {
     } catch (error) {
       if (complete(directory,song)) return;
       console.warn('转调失败', song.id, error.message);
-      throw Object.assign(new Error('变调音轨暂未准备好，可重试或选择原调'), {status: 503});
+      throw Object.assign(new Error(error.code === 'LOW_DISK' ? error.message : '变调音轨暂未准备好，可重试或选择原调'), {status: 503, code:error.code});
     } finally {
+      if (pin) this.trackCache?.unpin(pin);
       fs.rmSync(temporary, {recursive: true, force: true});
     }
   }

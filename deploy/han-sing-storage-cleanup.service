@@ -1,0 +1,19 @@
+[Unit]
+Description=Han Sing storage recycle and intermediate cleanup
+After=local-fs.target
+
+[Service]
+Type=oneshot
+User=han-sing
+Group=han-sing
+WorkingDirectory=/opt/han-sing/current
+Environment=DATA_DIR=/var/lib/han-sing
+ExecStart=/usr/bin/python3 /opt/han-sing/current/server/storage-maintenance.py --data /var/lib/han-sing --apply --mode all
+UMask=0077
+Nice=19
+MemoryMax=160M
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/han-sing /opt/han-sing/.hanchang-publish.lock /opt/han-sing/.deploy.lock /opt/han-sing/.web-assets.lock

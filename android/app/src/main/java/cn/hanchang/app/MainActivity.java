@@ -5,6 +5,7 @@ import com.getcapacitor.BridgeActivity;
 public class MainActivity extends BridgeActivity {
     @Override public void onCreate(Bundle savedInstanceState) {
         registerPlugin(RoomAudioPlugin.class);
+        registerPlugin(AppUpdatesPlugin.class);
         registerPlugin(MicInputPlugin.class);
         super.onCreate(savedInstanceState);
         syncSystemColors(getResources().getConfiguration());
@@ -12,7 +13,7 @@ public class MainActivity extends BridgeActivity {
         getOnBackPressedDispatcher().addCallback(this, new OnBackPressedCallback(true) {
             @Override public void handleOnBackPressed() {
                 getBridge().getWebView().evaluateJavascript(
-                    "(()=>{const back=document.querySelector('#layer [data-action=\"close\"]');if(back){back.click();return true;}return false;})()",
+                    "(()=>{const cancel=document.querySelector('dialog[open] #cancel-check');if(cancel){cancel.click();return true;}const back=document.querySelector('#layer [data-action=\"close\"]');if(back){back.click();return true;}return false;})()",
                     result -> {
                         if (!"true".equals(result)) {
                             setEnabled(false);

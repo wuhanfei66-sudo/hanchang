@@ -15,8 +15,13 @@ ln -sfn "$release" /opt/han-sing/current.next
 mv -Tf /opt/han-sing/current.next /opt/han-sing/current
 cp "$release/deploy/han-sing.service" /etc/systemd/system/han-sing.service
 install -m 0644 "$release/deploy/han-sing-mv.service" /etc/systemd/system/han-sing-mv.service
+install -m 0644 "$release/deploy/han-sing-recording-cleanup.service" /etc/systemd/system/han-sing-recording-cleanup.service
+install -m 0644 "$release/deploy/han-sing-recording-cleanup.timer" /etc/systemd/system/han-sing-recording-cleanup.timer
+install -m 0644 "$release/deploy/han-sing-storage-cleanup.service" /etc/systemd/system/han-sing-storage-cleanup.service
+install -m 0644 "$release/deploy/han-sing-storage-cleanup.timer" /etc/systemd/system/han-sing-storage-cleanup.timer
 systemctl daemon-reload
-systemctl enable han-sing.service han-sing-mv.service
+systemctl enable han-sing.service han-sing-mv.service han-sing-recording-cleanup.timer han-sing-storage-cleanup.timer
+systemctl start han-sing-recording-cleanup.timer han-sing-storage-cleanup.timer
 systemctl restart han-sing.service
 systemctl try-restart han-sing-uvr.service
 systemctl restart han-sing-mv.service

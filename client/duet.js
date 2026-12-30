@@ -51,7 +51,6 @@ export function showSheet({live,me,rows,esc,name,layer,act,engine,closePanel,not
     if(button===submit){
       submit.disabled=true;
       try{
-        if(join)await engine.ensureMic();
         await act(join?'duet-join':'duet-parts',{performance:live.id,...(join?{revision:d.revision}:{parts})});
         closePanel();notify(join?'已加入合唱':'已发布分句，其他人可以加入了');
       }catch(e){submit.disabled=false;notify(e.message);}

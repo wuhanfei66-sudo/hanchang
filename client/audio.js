@@ -3,8 +3,10 @@ import {latencyEstimate,capturePosition,pcmPayload,playoutTime,effectiveDelay,vo
 import {LiveListener} from './live-listener.js';
 import {Capacitor,registerPlugin} from '@capacitor/core';
 import {calibrationTone,calibrationDelays,estimateDeviceDelay} from './calibration.js';
+import {routeKey,readMeasurement,requireMeasurement} from './device-check.js';
 import {Microphone,mobileAudio} from './microphone.js';
 import {VoiceSession} from './voice.js';
+const SOLO_GUIDE_LEVEL=.2;
 const nativeRoomAudio=Capacitor.getPlatform()==='android'?registerPlugin('RoomAudio'):null;
 
 export function packet(meta,pcm){const h=new TextEncoder().encode(JSON.stringify(meta)),b=new Uint8Array(4+h.length+pcm.byteLength);new DataView(b.buffer).setUint32(0,h.length,true);b.set(h,4);b.set(new Uint8Array(pcm),4+h.length);return b.buffer;}
@@ -72,6 +74,9 @@ export class AudioEngine{
    this.interruptCalibration?.();
    this.stopMicTest();
    this.leaveVoice();
+   // Stage capture does not have a voice-chat lease. Sync the actual
+   // native service and the cached flag even when leaveVoice is a no-op.
+   this.updateTracks();
    this.stopBacking();
    this.anchor=null;
    this.backingKey=null;
@@ -96,17 +101,33 @@ export class AudioEngine{
   if(!force&&now-(this.delayCheckedAt??-1000)<350)return;
   this.delayCheckedAt=now;
   const estimate=latencyEstimate(this.ctx,this.mic.stream?.getAudioTracks()[0]);
-  const key='han-device-delay-v3:'+JSON.stringify([this.mic.id,this.mic.outputKey||'',Math.round((estimate.baseMs+estimate.outputMs)/30)]);
+  const key=routeKey(this.mic);
   const changed=key!==this.deviceDelayKey;
   if(changed||force){
    this.deviceDelayKey=key;
-   const saved=localStorage.getItem(key);
-   this.delayOverride=saved!==null&&Number.isFinite(Number(saved))?Math.max(0,Math.min(2000,Number(saved))):null;
+   this.measurement=readMeasurement(localStorage.getItem(key));
+   this.delayOverride=this.measurement?.milliseconds??null;
+   if(changed&&this.stageTiming&&this.stageTiming.key!==key){
+    this.stageTiming=null;
+    if(this.singer()&&this.state?.live?.playing){
+     this.micOn=false;this.updateTracks();
+     this.notify('音频设备已切换，请暂停伴奏并重新校准后再开麦');
+    }
+   }
   }
   this.delayInfo=estimate;
   this.delaySource=this.delayOverride===null?'estimated':'saved';
   const next=this.delayOverride??effectiveDelay(this.ctx,estimate,{hardware});
   this.deviceDelayMs=changed||force||!Number.isFinite(this.deviceDelayMs)?next:this.deviceDelayMs+Math.max(-12,Math.min(12,next-this.deviceDelayMs));
+ }
+ async prepareSinger(){
+  if(this.calibrating||this.testingMic)throw new Error('请先结束试麦或校准');
+  if(this.voice.current)throw new Error('请先停止语音发言，再准备演唱');
+  await this.ensureMic(false,false);
+  await this.microphone().refreshRoute();
+  await requireMeasurement(this);
+  if(this.closed||this.backgrounded||!this.measurement)throw new Error('请重新校准');
+  return this.measurement;
  }
  role(){return this.state?.members.find(m=>m.id===this.user.id)?.role||'audience';}
  singer(){return performer(this.state?.live,this.user.id);}
@@ -161,12 +182,26 @@ export class AudioEngine{
   }
   const live=state.live;
   if(live&&this.singer()){
-   if(this.lastPerf!==live.id){if(this.lastPerf)this.flushBatch(true);this.lastPerf=live.id;this.duetMode=live.duet?'guide':null;this.monitor.guide=0;this.stopGuide();this.guideBuffers.clear();if(this.guideGain)this.guideGain.gain.setTargetAtTime(0,this.ctx.currentTime,.015);this.seq=Math.max(Number(sessionStorage.getItem('han-seq:'+live.id)||0),Number(live.recording?.expected)||0);}
+   if(this.lastPerf!==live.id){
+    this.stageTiming=null;
+    if(this.lastPerf)this.flushBatch(true);
+    this.lastPerf=live.id;
+    this.duetMode=live.duet?'guide':null;
+    this.stopGuide();
+    this.guideBuffers.clear();
+    this.seq=Math.max(Number(sessionStorage.getItem('han-seq:'+live.id)||0),Number(live.recording?.expected)||0);
+    // Apply once per solo. A manual zero is also a choice until the song ends.
+    if(!live.duet&&this.canGuide(live))void this.setGuideMonitor(SOLO_GUIDE_LEVEL);
+    else{
+     this.monitor.guide=0;
+     if(this.guideGain)this.guideGain.gain.setTargetAtTime(0,this.ctx.currentTime,.015);
+    }
+   }
    if(!live.desktop&&!this.backingBuffers.has(live.song+':'+(live.semitones||0))){this.preparing=true;this.onChange();try{const response=await fetch(new URL(`api/parties/${state.party.id}/songs/${live.song}/audio?semitones=${live.semitones||0}`,this.base),{headers:{Authorization:'Bearer '+this.token}});if(!response.ok)throw new Error('伴奏下载失败');const buffer=await this.ctx.decodeAudioData(await response.arrayBuffer());this.backingBuffers.clear();this.backingBuffers.set(live.song+':'+(live.semitones||0),buffer);}catch(e){this.notify(e.message);}finally{this.preparing=false;this.onChange();}}
    if(this.closed||this.backgrounded)return;
    if(live.desktop){if(this.anchor?.performance!==live.id||this.anchor.epoch!==live.epoch)this.anchor={start:this.ctx.currentTime+(live.at-this.serverNow())/1000,position:0,epoch:live.epoch,performance:live.id};this.lease();this.onChange();return;}
    if(live.duet&&this.backingBuffers.has(live.song+':'+(live.semitones||0))){
-    if(!(live.user===this.user.id?live.duet.leadReady:live.duet.partnerReady))this.send({type:'duet-ready',performance:live.id});
+    if(this.measurement&&!(live.user===this.user.id?live.duet.leadReady:live.duet.partnerReady))this.send({type:'duet-ready',performance:live.id});
     if(this.duetMode==='guide'&&!this.monitor.guide)this.setDuetMode('guide');
    }
    const pending=this.pendingState?.live;
@@ -195,8 +230,8 @@ export class AudioEngine{
  stopBacking(){try{this.backing?.stop();}catch{}this.backing=null;this.stopGuide();}
  stopGuide(){this.guideGate?.disconnect();this.guideGate=null;try{this.guide?.stop();}catch{}this.guide=null;this.guideKey=null;}
  canGuide(live=this.state?.live){return !!(live&&!live.desktop&&performer(live,this.user.id)&&this.state?.songs?.find(song=>song.id===live.song)?.guide_ready);}
- async prepareGuide(live=this.state?.live){if(!this.canGuide(live))throw new Error('这首歌没有可用的原唱人声');if(this.guideBuffers.has(live.song))return this.guideBuffers.get(live.song);if(this.guideLoad?.song===live.song)return this.guideLoad.promise;const load={song:live.song};load.promise=(async()=>{const response=await fetch(new URL(`api/parties/${this.state.party.id}/songs/${live.song}/guide/audio?semitones=${live.semitones||0}`,this.base),{headers:{Authorization:'Bearer '+this.token}});if(!response.ok)throw new Error('原唱人声加载失败，请稍后重试');const buffer=await this.ctx.decodeAudioData(await response.arrayBuffer());if(!this.closed)this.guideBuffers.set(live.song,buffer);return buffer;})().finally(()=>{if(this.guideLoad===load)this.guideLoad=null;});this.guideLoad=load;return load.promise;}
- syncGuide(live=this.state?.live){if(this.closed||this.backgrounded||!this.canGuide(live)||!live.playing||!this.monitor.guide){this.stopGuide();return;}const buffer=this.guideBuffers.get(live.song);if(!buffer)return;const key=live.id+':'+live.epoch;if(this.guideKey===key&&this.guide)return;this.stopGuide();const anchor=this.anchor?.performance===live.id?this.anchor:{start:this.ctx.currentTime+(live.at-this.serverNow())/1000,position:live.position};const start=Math.max(this.ctx.currentTime+.025,anchor.start),position=Math.max(0,anchor.position+start-anchor.start);if(position>=buffer.duration)return;const source=this.ctx.createBufferSource();source.buffer=buffer;if(live.duet){
+ async prepareGuide(live=this.state?.live){if(!this.canGuide(live))throw new Error('这首歌没有可用的原唱人声');if(this.guideBuffers.has(live.song))return this.guideBuffers.get(live.song);if(this.guideLoad?.performance===live.id)return this.guideLoad.promise;const load={performance:live.id};load.promise=(async()=>{const response=await fetch(new URL(`api/parties/${this.state.party.id}/songs/${live.song}/guide/audio?semitones=${live.semitones||0}`,this.base),{headers:{Authorization:'Bearer '+this.token}});if(!response.ok)throw new Error('原唱人声加载失败，请稍后重试');const buffer=await this.ctx.decodeAudioData(await response.arrayBuffer());if(!this.closed&&this.lastPerf===live.id&&this.guideLoad===load)this.guideBuffers.set(live.song,buffer);return buffer;})().finally(()=>{if(this.guideLoad===load)this.guideLoad=null;});this.guideLoad=load;return load.promise;}
+ syncGuide(live=this.state?.live){if(this.closed||this.backgrounded||!this.canGuide(live)||!live.playing||!this.monitor.guide){this.stopGuide();return;}const buffer=this.guideBuffers.get(live.song);if(!buffer||this.anchor?.performance!==live.id||(this.anchor.epoch!=null&&this.anchor.epoch!==live.epoch))return;const key=live.id+':'+live.epoch;if(this.guideKey===key&&this.guide)return;this.stopGuide();const anchor=this.anchor;const start=Math.max(this.ctx.currentTime+.025,anchor.start),position=Math.max(0,anchor.position+start-anchor.start);if(position>=buffer.duration)return;const source=this.ctx.createBufferSource();source.buffer=buffer;if(live.duet){
    if(this.duetMode!=='guide')return;
    const gate=this.ctx.createGain();
    gate.gain.value=0;
@@ -311,11 +346,16 @@ export class AudioEngine{
   if(live?.playing&&this.singer()&&this.micOn){
    if(this.pendingState&&(!this.pendingState.live?.playing||this.pendingState.live.id!==live.id))return;
    if(this.silencedPerformance===live.id)return;
-   this.refreshDeviceDelay(false,hardware);
-   const aligned=vocalPosition(live,this.anchor,audioTime,this.deviceDelayMs||0);
+   // The first sample already carries the AudioContext clock. Use one
+   // measurement for the performance, independent of pitch or arrival jitter.
+   if(!this.measurement)return;
+   if(this.stageTiming?.id!==live.id||this.stageTiming.key!==this.deviceDelayKey)
+    this.stageTiming={id:live.id,key:this.deviceDelayKey,ms:this.measurement.milliseconds};
+   const delay=this.stageTiming.ms;
+   const aligned=vocalPosition(live,this.anchor,audioTime,delay);
    if(aligned===null||audioTime<this.anchor.start)return;
    const pos=aligned;
-   const meta={kind:'vocal',performance:live.id,epoch:live.epoch,seq:this.seq++,pos,playing:aligned!==null,at,rate,deviceDelayMs:this.deviceDelayMs||0};sessionStorage.setItem('han-seq:'+live.id,this.seq);const payload=pcmPayload(pcm,live.recording?.packets>0&&live.recording.format==='s16le');Object.assign(meta,{format:payload.format,channels:1,captureFrame:frame,delaySource:this.delaySource,baseLatencyMs:this.delayInfo?.baseMs||0,outputLatencyMs:this.delayInfo?.outputMs||0,inputLatencyMs:this.delayInfo?.inputMs||0});const b=packet(meta,payload.pcm);this.batch.push(b);if(this.ws?.readyState===1&&this.ws.bufferedAmount<128000)this.ws.send(b);if(this.batch.length>=50)this.flushBatch();
+   const meta={kind:'vocal',performance:live.id,epoch:live.epoch,seq:this.seq++,pos,playing:aligned!==null,at,rate,deviceDelayMs:delay};sessionStorage.setItem('han-seq:'+live.id,this.seq);const payload=pcmPayload(pcm,live.recording?.packets>0&&live.recording.format==='s16le');Object.assign(meta,{format:payload.format,channels:1,captureFrame:frame,delaySource:this.delaySource,baseLatencyMs:this.delayInfo?.baseMs||0,outputLatencyMs:this.delayInfo?.outputMs||0,inputLatencyMs:this.delayInfo?.inputMs||0});const b=packet(meta,payload.pcm);this.batch.push(b);if(this.ws?.readyState===1&&this.ws.bufferedAmount<128000)this.ws.send(b);if(this.batch.length>=50)this.flushBatch();
   }
  }
  flushBatch(final=false){if((!this.batch.length&&!final)||!this.state||!this.lastPerf)return;const list=this.batch.splice(0),length=list.reduce((n,b)=>n+4+b.byteLength,0),buf=new Uint8Array(length),dv=new DataView(buf.buffer);let offset=0;for(const b of list){dv.setUint32(offset,b.byteLength,true);offset+=4;buf.set(new Uint8Array(b),offset);offset+=b.byteLength;}const item={id:crypto.randomUUID(),user:this.user.id,party:this.state.party.id,performance:this.lastPerf,data:buf.buffer,expected:this.seq,expectedBacking:this.desktopPerf===this.lastPerf?this.desktopSeq:undefined,final,at:Date.now()};this.backups.enqueue(item);}
@@ -326,8 +366,13 @@ export class AudioEngine{
   return this.listener.push(meta,data);
  }
  heardPosition(){const audible=playoutTime(this.ctx,this.masterLimiter?6:0);if(this.singer()&&this.anchor)return {performance:this.anchor.performance,position:this.anchor.position+(this.state.live?.playing?Math.max(0,audible-this.anchor.start):0)};const frame=this.heardTimeline.findLast(frame=>frame.contextTime<=audible);if(!frame)return null;return {performance:frame.performance,position:frame.position+Math.min(frame.duration,Math.max(0,audible-frame.contextTime))*(frame.rate||1)};}
- setDeviceDelay(value){if(!Number.isFinite(value)||value<0||value>2000)throw new Error('设备补偿需在0～2000毫秒');if(!this.deviceDelayKey)throw new Error('请先开启或选择麦克风');this.delayOverride=this.deviceDelayMs=Math.round(value);this.delaySource='calibrated';localStorage.setItem(this.deviceDelayKey,String(this.deviceDelayMs));}
- resetDeviceDelay(){if(this.deviceDelayKey)localStorage.removeItem(this.deviceDelayKey);this.refreshDeviceDelay(true);}
- async calibrate(){if(this.calibrating||this.testingMic)throw new Error('已有麦克风测试正在进行');if(this.singer()&&this.state.live?.playing)throw new Error('先暂停伴奏再校准');await this.prepareMicTest();if(this.closed||this.backgrounded){this.updateTracks();throw new Error('校准已中断');}this.calibrating=true;this.calibrationFrames=[];this.updateTracks();const tone=calibrationTone(),buffer=this.ctx.createBuffer(1,tone.length,48000);buffer.copyToChannel(tone,0);const gain=this.ctx.createGain();gain.gain.value=1;gain.connect(this.master);const route=this.deviceDelayKey,now=this.ctx.currentTime,scheduled=calibrationDelays.map(delta=>now+delta),sources=[];try{for(const when of scheduled){const source=this.ctx.createBufferSource();source.buffer=buffer;source.connect(gain);source.start(when);sources.push(source);}await Promise.race([sleep(6700),new Promise((_,reject)=>{this.interruptCalibration=()=>reject(new Error('校准已中断，请回到前台重新校准'));})]);if(this.closed)throw new Error('已离开房间');this.refreshDeviceDelay(true);if(route!==this.deviceDelayKey)throw new Error('音频设备发生变化，请重新校准');const result=estimateDeviceDelay(this.calibrationFrames,tone,scheduled);this.setDeviceDelay(result.milliseconds);return result;}finally{this.interruptCalibration=null;this.calibrating=false;this.calibrationFrames=[];for(const source of sources)try{source.stop();}catch{}gain.disconnect();this.updateTracks();}}
- close(){if(this.closed)return;this.closed=true;this.unwatchMobile?.();this.interruptCalibration?.();this.flushBatch(true);this.stopMicTest();this.stopDesktop();clearInterval(this.leaseTimer);this.stopBacking();this.voice.close();this.mic?.close();this.listener.close();this.ctx?.close();}
+ setDeviceDelay(result){
+  const saved=readMeasurement(JSON.stringify(result));
+  if(!saved||!this.deviceDelayKey)throw new Error('校准数据无效，请重试');
+  localStorage.setItem(this.deviceDelayKey,JSON.stringify(saved));
+  this.measurement=saved;this.stageTiming=null;
+  this.delayOverride=this.deviceDelayMs=saved.milliseconds;this.delaySource='calibrated';
+ }
+ async calibrate(){if(this.calibrating||this.testingMic)throw new Error('已有麦克风测试正在进行');if(this.singer()&&this.state.live?.playing)throw new Error('先暂停伴奏再校准');await this.prepareMicTest();if(this.closed||this.backgrounded){this.updateTracks();throw new Error('校准已中断');}this.calibrating=true;this.calibrationFrames=[];this.updateTracks();const tone=calibrationTone(),buffer=this.ctx.createBuffer(1,tone.length,48000);buffer.copyToChannel(tone,0);const gain=this.ctx.createGain();gain.gain.value=1;gain.connect(this.master);const route=this.deviceDelayKey,now=this.ctx.currentTime,scheduled=calibrationDelays.map(delta=>now+delta),sources=[];try{for(const when of scheduled){const source=this.ctx.createBufferSource();source.buffer=buffer;source.connect(gain);source.start(when);sources.push(source);}await Promise.race([sleep(6700),new Promise((_,reject)=>{this.interruptCalibration=()=>reject(new Error('校准已中断，请回到前台重新校准'));})]);if(this.closed)throw new Error('已离开房间');this.refreshDeviceDelay(true);if(route!==this.deviceDelayKey)throw new Error('音频设备发生变化，请重新校准');const result=estimateDeviceDelay(this.calibrationFrames,tone,scheduled);this.setDeviceDelay(result);return result;}finally{this.interruptCalibration=null;this.calibrating=false;this.calibrationFrames=[];for(const source of sources)try{source.stop();}catch{}gain.disconnect();this.updateTracks();}}
+ close(){if(this.closed)return;this.closed=true;this.cancelCheck?.();this.unwatchMobile?.();this.interruptCalibration?.();this.flushBatch(true);this.stopMicTest();this.stopDesktop();clearInterval(this.leaseTimer);this.stopBacking();this.voice.close();this.mic?.close();this.listener.close();this.ctx?.close();}
 }

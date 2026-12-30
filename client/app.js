@@ -17,6 +17,7 @@ import {GIFTS} from '../shared/gifts.mjs';
 import {AtmosphereEffects} from './atmosphere.js';
 import {LYRIC_LANGUAGES} from '../shared/lyric-languages.mjs';
 import {readLyricFile} from '../shared/lrc.mjs';
+import {bindLevels, chatControl, refreshLevels, showStageLevels} from './room-levels.js';
 import {createVoiceUI} from './voice-room.js';
 import {ComputeSharing} from './compute-share.js';
 import {attachBatchUpload, setUploadSource, uploadModeOptions} from './batch-upload.js';
@@ -185,6 +186,11 @@ function restoreCatalog(update, previous) {
 
 async function act(action, data = {}) {
   const party = state.party.id, viewer = identity.id;
+  if(['queue','play','duet-join'].includes(action)){
+    const calibration=await engine.prepareSinger();
+    if(party!==state?.party?.id||viewer!==identity?.id)throw new Error('当前房间已更换');
+    data={...data,calibration};
+  }
   // A later socket state can arrive while an earlier HTTP response is in transit.
   const current = snapshot => party === state?.party.id && viewer === identity?.id && !(state.now > snapshot?.now);
   const delta = action === 'chat' || action === 'sticker';
@@ -206,6 +212,7 @@ const member = () => state?.members.find(m => m.id === identity?.id);
 const isAdmin = () => member()?.role === 'admin';
 const manages = () => ['admin', 'host'].includes(member()?.role);
 const isSinger = () => performer(state?.live, identity?.id);
+bindLevels(root,act,notify,()=>state);
 const voiceUI = createVoiceUI({
   api, apiBase, esc, icon, layer, notify,
   context: () => ({engine, state, connected, identity, socket:ws, member:member(), singer:isSinger()})
@@ -515,9 +522,14 @@ function connect(failures = 0) {
       roundTrip=Math.round(tick-probe.tick);roundTripAt=now;updateLatency();
     }
     if (message.type === 'talk') engine.talkAck(message.enabled, message);
+    if (message.type === 'stage-level' && state?.live?.id === message.performance && state?.live) {
+      state.live.levels = message.levels;
+      if(panel?.name==='stage-levels')refreshLevels(root,state);
+    }
     if (message.type === 'voice' && state && message.voice) {
       state.voice = message.voice;
       engine.syncVoiceSeats?.(message.voice);
+      if(panel?.name==='person')refreshLevels(root,state);
       voiceUI.update();
     }
     if (message.type === 'error') { engine.talkAck(false); notify(message.message); }
@@ -693,6 +705,7 @@ function drawRoom() {
               <span class="live-status" ${live.duet ? 'id="duet-turn"' : ''}>${live.duet ? esc(duetTurn(live, identity.id, duetName, -1)) : live.playing ? '演唱中' : live.positionNow > 0 ? '已暂停' : '准备中'}</span>
             </div>
           </div>
+          ${isAdmin() ? '<button type="button" class="secondary stage-level-open" data-action="stage-levels" title="调节本首人声和伴奏">本首音量</button>' : ''}
         </div>
       </div>
       <div class="lyrics" id="lyrics"><div class="lyric-main">♪</div></div>
@@ -1073,6 +1086,14 @@ function autoLyricsField() {
   </div>`;
 }
 
+function syncUploadMode(form) {
+  const backing = form.elements.namedItem('source_mode').value === 'backing';
+  form.querySelector('#upload-source-file').name = backing ? 'backing' : 'original';
+  form.querySelector('#upload-source-label').textContent = backing ? '歌曲或伴奏文件' : '原唱文件';
+  form.querySelector('#upload-reference-label').hidden = !backing;
+  form.elements.namedItem('reference').disabled = !backing;
+}
+
 function lyricFileField() {
   return '<label>导入歌词文件<input type="file" data-lyric-file accept=".lrc,.alrc,.irc,.txt,text/plain"></label>';
 }
@@ -1163,8 +1184,10 @@ async function showPanel(name, params = {}) {
     const full = await api(`parties/${state.party.id}/songs/${song.id}/lyrics`);
     if (panel?.name !== name || panel?.song !== song.id) return;
     layer('编辑歌曲', `<form class="stack" data-form="edit-song">
-      <label>歌名<input name="title" maxlength="80" value="${esc(song.title)}" required></label>
-      <label>歌手<input name="artist" maxlength="80" value="${esc(song.artist)}"></label>
+      <div class="song-meta-fields">
+        <label>歌名<input name="title" maxlength="80" value="${esc(song.title)}" required></label>
+        <label>歌手<input name="artist" maxlength="80" value="${esc(song.artist)}"></label>
+      </div>
       <label>标签<input name="tags" maxlength="120" value="${esc(song.tags)}" placeholder="例如 粤语、合唱"></label>
       ${languageSelect(song.lyric_language)}
       <label>歌词<textarea name="lyrics" rows="7" maxlength="131072" placeholder="每行一句">${esc(full.lyrics)}</textarea></label>
@@ -1179,21 +1202,23 @@ async function showPanel(name, params = {}) {
     layer('上传歌曲', `<form class="stack" data-form="upload">
       <p class="muted">上传后所有歌房都能点，请不要上传私人录音。</p>
       <div class="notice" data-restored hidden>已恢复这次进房填过的内容，请重新选音频。<button class="quiet" type="button" data-action="discard-upload">清空</button></div>
-      <label class="upload-source">处理方式<select name="source_mode" id="upload-source-mode">${uploadModeOptions}</select></label>
-      <small class="muted">直接播放会保留文件中的人声。</small>
-      <label><span id="upload-source-label">歌曲或伴奏文件</span><input type="file" id="upload-source-file" name="backing" required></label>
-      <label class="upload-title">歌名<input name="title" maxlength="80" placeholder="不填就用文件名"></label>
-      <label>歌手（选填）<input name="artist" maxlength="80" placeholder="帮助匹配同名歌曲"></label>
-      ${autoLyricsField()}
-      <details class="group upload-lyrics">
-        <summary>歌词（可选）</summary>
-        <div class="stack">
+      <div class="upload-sources">
+        <label class="upload-source">处理方式<select name="source_mode" id="upload-source-mode">${uploadModeOptions}</select></label>
+        <label><span id="upload-source-label">原唱文件</span><input type="file" id="upload-source-file" name="original" required></label>
+      </div>
+      <div class="song-meta-fields">
+        <label class="upload-title">歌名<input name="title" maxlength="80" placeholder="默认用文件名"></label>
+        <label>歌手<input name="artist" maxlength="80" placeholder="选填"></label>
+      </div>
+      <div class="upload-lyrics">
+        <div class="lyric-import-fields">
           ${lyricFileField()}
-          <label id="upload-reference-label">原唱参考（可选，用来对齐歌词）<input type="file" name="reference"></label>
           ${languageSelect()}
-          <label>或者粘贴歌词<textarea name="lyrics" rows="4" maxlength="131072" placeholder="每行一句，也可以粘贴带时间戳的 LRC"></textarea></label>
         </div>
-      </details>
+        <label>歌词（选填）<textarea name="lyrics" rows="3" maxlength="131072" placeholder="可直接粘贴歌词，每行一句，支持 LRC"></textarea></label>
+        <label id="upload-reference-label" hidden>原唱参考（可选，用来对齐歌词）<input type="file" name="reference" disabled></label>
+        ${autoLyricsField()}
+      </div>
       <button class="primary">上传</button>
       <div id="upload-progress" role="status" hidden>正在上传，请不要关闭页面…<progress></progress></div>
       ${folderUploadAvailable ? '<button class="quiet" type="button" data-action="batch-upload">一次上传整个文件夹</button>' : ''}
@@ -1206,10 +1231,9 @@ async function showPanel(name, params = {}) {
         if (key === 'autoLyrics') field.checked = value;
         else field.value = value;
       }
-      form.elements.namedItem('source_mode').dispatchEvent(new Event('change',{bubbles:true}));
       form.querySelector('[data-restored]').hidden = false;
-      form.querySelector('.upload-lyrics').open = !!uploadDraft.values.lyrics;
     }
+    syncUploadMode(form);
     return;
   }
 
@@ -1231,16 +1255,24 @@ async function showPanel(name, params = {}) {
     return;
   }
 
-  if (name === 'people') { layer('成员', peopleMarkup(), name); return; }
+  if (name === 'stage-levels' && isAdmin() && state.live) {
+    panel.performance=state.live.id;
+    return showStageLevels(state,esc,layer);
+  }
+  if (name === 'people') { layer('在线成员', peopleMarkup(), name); return; }
 
   if (name === 'person') {
-    const person = byId(params.user), host = person.role === 'host';
+    const person = byId(params.user);
+    if(!person?.online)return showPanel('people');
+    const host = person.role === 'host';
     const assignable = isAdmin() && person.id !== state.party.owner && person.role !== 'admin';
     layer(person.name, `<div class="stack person-actions">
+      ${isAdmin()?chatControl(person.id,esc(person.name),state,person.id===identity.id)+'<small class="muted">仅调节此人的聊天音量，全房生效。强制闭麦后仍可主动开麦。</small>':''}
       ${assignable ? `<form class="stack" data-form="role"><input type="hidden" name="user" value="${person.id}"><input type="hidden" name="role" value="${host ? 'audience' : 'host'}"><button class="secondary" type="submit">${host ? '取消主持人' : '设为主持人'}</button></form>` : ''}
       ${manages() && person.id !== identity.id ? `<button class="secondary" data-action="muteperson" data-user="${person.id}" data-muted="${person.muted ? 0 : 1}">${person.muted ? '解除禁言' : '禁言'}</button>` : ''}
       ${!(assignable || (manages() && person.id !== identity.id)) ? `<p class="muted">身份：${host ? '主持人' : person.role === 'admin' ? '管理员' : '房间成员'}</p>` : ''}
     </div>`, name);
+    refreshLevels(root,state);
     return;
   }
 
@@ -1310,10 +1342,9 @@ async function showPanel(name, params = {}) {
         <summary>遇到问题</summary>
         <div class="stack device-sync">
           <button class="secondary" data-action="resumesound">${icon('headphones')}听不到声音？点这里恢复</button>
-          <p class="muted">声音和歌词对不上时，可以校准这台设备的延迟。让麦克风能听到耳机或扬声器里的测试音，测完再戴回去。换耳机后建议重新校准。</p>
+          <p class="muted">首次演唱需校准一次。摘下耳机靠近麦克风，安静等待三声测试音。换设备后请重新校准。</p>
+          <span>${engine.measurement ? '设备补偿 '+engine.measurement.milliseconds+' 毫秒' : '尚未校准'}</span>
           <button class="secondary" data-action="calibrate">播放测试音并自动校准</button>
-          <label>设备补偿（毫秒，${engine.delaySource === 'estimated' ? '自动估计' : '已校准或手动'}）<input id="device-delay" type="number" min="0" max="2000" value="${engine.deviceDelayMs || 0}"></label>
-          <div class="button-row"><button class="secondary" data-action="savedevice">保存补偿</button><button class="secondary" data-action="resetdevice">恢复自动估算</button></div>
           <p class="muted">网络往返延迟：<span id="sound-rtt">${networkLabel()}</span></p>
         </div>
       </details>
@@ -1337,8 +1368,12 @@ async function showPanel(name, params = {}) {
       ${isAdmin() ? `<div class="menu-group">
         <div class="menu-title">管理</div>
         ${row('atmosphere-test', 'sparkles', '气氛特效测试')}
+        ${identity?.admin ? row('storage', 'device', '存储管理') : ''}
         ${state.localOwner ? '' : row('separation-helpers', 'tune', '分离协作电脑') + row('ai', 'sparkles', '歌词 AI 设置')}
         ${state.party.status === 'ended' ? row('stats', 'rank', '歌会统计') : ''}
+      </div>` : identity?.admin ? `<div class="menu-group">
+        <div class="menu-title">管理</div>
+        ${row('storage', 'device', '存储管理')}
       </div>` : ''}
       <div class="menu-group">
         ${manages() && state.live && !isSinger() ? row('finish', 'stop', '结束当前演唱', 'danger') : ''}
@@ -1409,6 +1444,13 @@ async function showPanel(name, params = {}) {
     return;
   }
 
+  if (name === 'storage') {
+    if (!identity?.admin) return;
+    layer('存储管理', '<div id="storage-content" class="stack" aria-live="polite">正在读取服务器存储…</div>', name);
+    await drawStorage();
+    return;
+  }
+
   if (name === 'recordings') { await showPanel('downloads'); return; }
   if (name === 'downloads') {
     panel.tab = installed || identity?.token ? 'recordings' : 'software';
@@ -1455,6 +1497,7 @@ function queueMarkup() {
   </div>`).join('');
 
   return `<div class="stack queue-items ${entries ? '' : 'queue-empty'}">
+    ${state.storageNotice ? `<div class="notice" role="status">${esc(state.storageNotice)}</div>` : ''}
     ${entries || '<p class="empty-state">还没有人排麦</p>'}
     <div class="song-center-actions">
       ${queued ? '<button class="secondary" data-action="unqueue">取消我的排麦</button>'
@@ -1466,6 +1509,11 @@ function queueMarkup() {
 
 const songCollator = new Intl.Collator('zh-Hans-CN-u-co-pinyin', {numeric: true, sensitivity: 'base'});
 const songStatus = {queued: '等待处理', processing: '正在处理', separating: '正在分离伴奏', aligning: '正在对齐歌词', needs_key: '需要歌曲密钥', failed: '处理失败'};
+// Songs that still need (or failed) UVR separation; existing-backing uploads are complete without a guide track.
+const unseparatedSong = song => song.source_mode === 'original' && song.filename !== 'desktop-audio' &&
+  (['queued', 'processing', 'separating', 'failed', 'needs_key'].includes(song.status) || (song.status === 'ready' && !song.guide_ready));
+let separateBatch = null;
+const separateBatchActive = () => !!separateBatch && separateBatch.party === state.party.id;
 
 // One list for picking and for managing. A ready song is one tap away from the microphone.
 function songRows() {
@@ -1480,18 +1528,22 @@ function songRows() {
   const rows = songs.map(song => {
     const editable = canEditSong(state.localOwner?'audience':member()?.role, identity.id, song, state.party.id);
     const recoverable = song.status === 'failed' || (song.status === 'queued' && song.retry_at > Date.now());
+    const splitting = unseparatedSong(song);
+    const batch = isAdmin() && separateBatchActive();
     const ready = song.status === 'ready';
     const detail = [song.artist, song.tags, song.detail || (ready ? '' : songStatus[song.status] || song.status)].filter(Boolean).join(' · ');
     const main = `<span class="song-name">${esc(song.title)}</span>${detail ? `<small>${esc(detail)}</small>` : ''}`;
     const manage = editable && (ready || canDeleteSong(member()?.role));
     const open = manage && managedSong === song.id;
     return `<div class="song-item" data-song-row="${song.id}" data-status="${esc(song.status)}">
+      ${batch && splitting ? `<label class="batch-check"><input type="checkbox" data-batch-song="${song.id}" ${separateBatch.selected.has(song.id) ? 'checked' : ''} aria-label="选择《${esc(song.title)}》"></label>` : ''}
       ${ready && canPick
         ? `<button type="button" class="song-main" data-action="enqueue" data-song="${song.id}">${main}</button>`
         : `<div class="song-main">${main}</div>`}
       ${ready ? `<span class="song-time">${fmt(song.duration)}</span>` : ''}
       ${song.status === 'needs_key' && editable ? `<button type="button" class="secondary" data-action="key" data-song="${song.id}">补密钥</button>` : ''}
       ${recoverable ? `<button type="button" class="secondary" data-action="retry" data-song="${song.id}">${song.retry_at > Date.now() ? '立即重试' : '恢复处理'}</button>` : ''}
+      ${splitting && !batch ? `<button type="button" class="secondary" data-action="reseparate" data-song="${song.id}">重新分离</button>` : ''}
       ${manage ? `<button type="button" class="icon-button song-more" data-action="song-options" data-song="${song.id}" aria-expanded="${open}" aria-label="管理《${esc(song.title)}》" title="管理">${icon('more')}</button>` : ''}
       ${open ? `<div class="song-manage">
         ${ready && isAdmin() ? `<button type="button" class="quiet" data-action="edit-song" data-song="${song.id}">编辑</button>` : ''}
@@ -1507,25 +1559,37 @@ function songRows() {
 }
 
 function songsMarkup() {
+  const unseparatedCount = state.songs.filter(song => unseparatedSong(song)).length;
+  const batch = isAdmin() && separateBatchActive();
+  const batchIds = batch ? state.songs.filter(song => unseparatedSong(song)).map(song => song.id) : [];
+  const selectedCount = batch ? batchIds.filter(id => separateBatch.selected.has(id)).length : 0;
+  const allSelected = batchIds.length > 0 && selectedCount === batchIds.length;
   return `<div class="song-picker">
     <div class="song-toolbar">
       <input id="song-search" type="search" aria-label="搜索曲库" placeholder="搜索歌名或歌手" maxlength="80" autocomplete="off" value="${esc(songSearch)}">
       <select id="song-sort" aria-label="排序">${[['new', '最新'], ['old', '最早'], ['az', '按歌名']].map(([key, label]) =>
         `<option value="${key}" ${key === songSort ? 'selected' : ''}>${label}</option>`).join('')}</select>
       ${state.party.status === 'active' ? `<button type="button" class="secondary" data-action="upload">${icon('upload')}上传</button>` : ''}
+      ${isAdmin() && unseparatedCount > 0 && !batch ? `<button type="button" class="secondary" data-action="batch-separate">批量分离（${unseparatedCount}）</button>` : ''}
     </div>
+    ${batch ? `<div class="song-batch-bar">
+      <span>未分离 ${unseparatedCount} 首 · 已选 ${selectedCount} 首</span>
+      <button type="button" class="quiet" data-action="batch-select-all">${allSelected ? '取消全选' : '全选'}</button>
+      <button type="button" class="secondary" data-action="batch-run" ${selectedCount ? '' : 'disabled'}>开始重新分离</button>
+      <button type="button" class="quiet" data-action="batch-exit">退出批量</button>
+    </div>` : ''}
     <div class="song-list" id="song-list">${songRows()}</div>
   </div>`;
 }
 
 function peopleMarkup() {
   const order = m => m.role === 'host' ? 0 : m.id === state.live?.user ? 1 : m.role === 'admin' ? 2 : 3;
-  const people = [...state.members].sort((a, b) => order(a) - order(b));
+  const people = state.members.filter(m => m.online).sort((a, b) => order(a) - order(b));
   return `<div class="people">${people.map(m =>
-    `<button type="button" class="person ${m.online ? '' : 'offline'}" data-action="person" data-user="${m.id}">
+    `<button type="button" class="person" data-action="person" data-user="${m.id}">
       ${avatar(m.name, '', m.avatar)}
       <span class="person-name">${esc(m.name)}${m.id === identity.id ? '（我）' : ''}</span>
-      <span class="person-role">${m.muted ? '已禁言' : m.role === 'host' ? '主持人' : m.id === state.live?.user ? '演唱中' : m.role === 'admin' ? '管理员' : m.online ? '' : '离线'}</span>
+      <span class="person-role">${m.muted ? '已禁言' : m.role === 'host' ? '主持人' : m.id === state.live?.user ? '演唱中' : m.role === 'admin' ? '管理员' : ''}</span>
     </button>`
   ).join('')}</div>`;
 }
@@ -1552,7 +1616,8 @@ function giftMarkup() {
 function songListRevision() {
   if (!state.catalogKey) return null;
   return [state.catalogKey, state.party.status, member()?.role, state.localOwner,
-    isSinger(), state.queue.some(q => q.user === identity.id)].join(':');
+    isSinger(), state.queue.some(q => q.user === identity.id),
+    separateBatch ? 'batch:' + separateBatch.party + ':' + [...separateBatch.selected].sort().join(',') : 'batch:-'].join(':');
 }
 
 function refreshPanel() {
@@ -1578,6 +1643,9 @@ function refreshPanel() {
     paintSongs();
   }
   if (panel.name === 'people') body.innerHTML = peopleMarkup();
+  if (panel.name === 'person' && !byId(panel.user)?.online) return closePanel();
+  if (panel.name === 'stage-levels' && (panel.performance!==state.live?.id||!isAdmin())) return closePanel();
+  if (panel.name === 'person'||panel.name === 'stage-levels')refreshLevels(body,state);
   if (panel.name === 'gift') {
     const balance = document.getElementById('gift-balance');
     if (balance) balance.textContent = state.balance;
@@ -1857,6 +1925,19 @@ const PRESETS = {
 };
 
 async function doAction(action, button) {
+  if(action==='stage-levels' && state?.live && isAdmin())return showPanel(action);
+  if(action==='stage-reset'){
+    const performance=panel?.performance;
+    if(!performance||state.live?.id!==performance)return closePanel();
+    for(const channel of ['lead','backing',...(state.live.duet?.partner?['partner']:[])])
+      await act('stage-level',{performance,channel,level:100});
+    return;
+  }
+  if(action==='close-chat-mic'){
+    await act('close-chat-mic',{user:button.dataset.user});
+    notify('聊天麦克风已关闭，对方可重新开麦');
+    return;
+  }
   if (action === 'voice' || action === 'mic-clips') return showPanel(action);
   if (action.startsWith('voice-')) return voiceUI.act(action, button);
   if(action==='retry-backups'){await backups?.retry();return;}
@@ -1916,10 +1997,42 @@ async function doAction(action, button) {
     return;
   }
   if (action === 'edit-song') { await showPanel(action, {song: button.dataset.song}); return; }
-  if (['chat', 'songs', 'upload', 'batch-upload', 'queue', 'people', 'menu', 'monitor', 'guide-levels', 'avatar', 'rename', 'tune', 'gift', 'ai', 'recordings', 'downloads', 'restore', 'identity', 'finish', 'endparty', 'mictest', 'atmosphere-test', 'separation-helpers', 'create-room', 'admin-login'].includes(action)) {
+  if (['chat', 'songs', 'upload', 'batch-upload', 'queue', 'people', 'menu', 'monitor', 'guide-levels', 'avatar', 'rename', 'tune', 'gift', 'ai', 'recordings', 'downloads', 'restore', 'identity', 'finish', 'endparty', 'mictest', 'atmosphere-test', 'separation-helpers', 'storage', 'create-room', 'admin-login'].includes(action)) {
     const fromMenu = !!button?.closest('.menu-layer');
     await showPanel(action);
     if (fromMenu && panel?.name === action) panelOrigin = 'menu';
+    return;
+  }
+  if (action === 'storage-check') {
+    button.disabled = true;
+    try {
+      const data = await api('admin/storage/check', {method: 'POST'});
+      if (panel?.name === 'storage') { await drawStorage(); notify('存储检查已更新'); }
+    } finally { if (button.isConnected) button.disabled = false; }
+    return;
+  }
+  if (action === 'storage-preview') {
+    const result = document.getElementById('storage-result');
+    button.disabled = true;
+    if (result) result.textContent = '正在预览可清理文件…';
+    try {
+      const data = await api('admin/storage/preview', {method: 'POST'});
+      if (result) result.innerHTML = `<div class="record-card"><strong>预览结果</strong><small class="muted">可回收已删除歌曲：${data.preview?.recycle?.deleted || 0} 首 · ${storageBytes(data.preview?.recycle?.bytes || 0)}</small><small class="muted">可清理临时文件：${data.preview?.intermediates?.checked || 0} 首歌曲中的中间文件</small><small class="muted">可回收播放缓存：${storageBytes(data.cache?.freed || 0)}（${(data.cache?.evicted || []).length} 个文件）</small></div>`;
+    } catch (error) { if (result) result.textContent = error.message; } finally { if (button.isConnected) button.disabled = false; }
+    return;
+  }
+  if (action === 'storage-clean') {
+    if (!window.confirm('确认清理当前未被使用的安全缓存和已到期的临时文件？正在播放、合唱、录音和 MV 使用的文件会被自动跳过。')) return;
+    const result = document.getElementById('storage-result');
+    button.disabled = true;
+    if (result) result.textContent = '正在清理安全缓存…';
+    try {
+      const data = await api('admin/storage/clean', {method: 'POST'});
+      if (panel?.name === 'storage') await drawStorage();
+      const target = document.getElementById('storage-result');
+      if (target) target.innerHTML = `<div class="record-card"><strong>清理完成</strong><small class="muted">释放播放缓存 ${storageBytes(data.freedCache || 0)} · 回收已删除歌曲 ${data.janitor?.recycle?.deleted || 0} 首 · 临时文件 ${Object.values(data.janitor?.intermediates?.files || {}).reduce((a, b) => a + b, 0)} 个</small></div>`;
+      notify('安全缓存已清理');
+    } catch (error) { if (result) result.textContent = error.message; } finally { if (button.isConnected) button.disabled = false; }
     return;
   }
   if (action === 'helper-refresh') { await drawSeparationHelpers(); return; }
@@ -2024,10 +2137,10 @@ async function doAction(action, button) {
     button.disabled = true;
     try {
       if (chosen.desktop) {
+        await engine.prepareSinger();
         if (!desktopCapable) throw new Error('本机伴奏仅支持电脑端');
         await engine.prepareDesktop();
       }
-      await engine.ensureMic();
       const song = chosen.desktop ? (await act('desktop-song', {title: chosen.title})).id : chosen.song;
       const semitones = chosen.desktop ? 0 : Number(document.getElementById('song-pitch')?.value || 0);
       if (semitones) button.textContent = '准备变调伴奏…';
@@ -2047,7 +2160,7 @@ async function doAction(action, button) {
   }
   if (action === 'start') { await engine.ensureMic(); await act('start'); closePanel(); return; }
   if (action === 'desktop-source') { await engine.prepareDesktop(); drawRoom(); return; }
-  if (action === 'play') { await act('play'); return; }
+  if (action === 'play') { await act('play',{performance:state.live?.id}); return; }
   if (action === 'pause' || action === 'confirmfinish') {
     if (button.disabled) return;
     button.disabled=true;
@@ -2103,15 +2216,6 @@ async function doAction(action, button) {
     } finally { if (button.isConnected) button.disabled = false; }
     return;
   }
-  if (action === 'savedevice') {
-    const value = Number(document.getElementById('device-delay').value);
-    await engine.ensureMic();
-    engine.setDeviceDelay(value);
-    notify('已保存设备补偿');
-    await showPanel('monitor');
-    return;
-  }
-  if (action === 'resetdevice') { engine.resetDeviceDelay(); await showPanel('monitor'); return; }
   if (action === 'resumesound') { await engine.ctx.resume(); notify('声音已恢复'); return; }
   if (action === 'preset') {
     const p = PRESETS[button.dataset.preset], form = button.closest('form');
@@ -2128,6 +2232,45 @@ async function doAction(action, button) {
     button.disabled = true;
     try { await act('retry', {song: button.dataset.song}); notify('已加入恢复队列，无需重新上传'); }
     finally { if (button.isConnected) button.disabled = false; }
+    return;
+  }
+  if (action === 'reseparate') {
+    const song = state.songs.find(s => s.id === button.dataset.song);
+    if (song && ['queued', 'processing', 'separating'].includes(song.status) &&
+      !window.confirm(`《${song.title}》正在等待或正在分离，重新分离会放弃当前进度并从头开始。继续吗？`)) return;
+    button.disabled = true;
+    try { await act('reseparate', {song: button.dataset.song}); notify('已重新加入分离队列'); }
+    finally { if (button.isConnected) button.disabled = false; }
+    return;
+  }
+  if (action === 'batch-separate') {
+    if (!isAdmin()) return;
+    separateBatch = {party: state.party.id, selected: new Set()};
+    paintSongs();
+    return;
+  }
+  if (action === 'batch-exit') { separateBatch = null; paintSongs(); return; }
+  if (action === 'batch-select-all') {
+    if (!separateBatch || !separateBatchActive()) return;
+    const ids = state.songs.filter(song => unseparatedSong(song)).map(song => song.id);
+    const all = ids.length > 0 && ids.every(id => separateBatch.selected.has(id));
+    separateBatch.selected = new Set(all ? [] : ids);
+    paintSongs();
+    return;
+  }
+  if (action === 'batch-run') {
+    if (!isAdmin() || !separateBatch || !separateBatchActive()) return;
+    const songs = [...separateBatch.selected];
+    if (!songs.length) return;
+    if (!window.confirm(`确认对选中的 ${songs.length} 首未分离歌曲重新开始分离？已有分离进度会被放弃，歌词和其他歌曲不受影响。`)) return;
+    button.disabled = true;
+    try {
+      const result = await act('reseparate-batch', {songs});
+      const started = result?.started?.length || 0, skipped = result?.skipped?.length || 0;
+      notify(skipped ? `已重新加入分离队列 ${started} 首，跳过 ${skipped} 首` : `已重新加入分离队列 ${started} 首`);
+      separateBatch = null;
+      paintSongs();
+    } finally { if (button.isConnected) button.disabled = false; }
     return;
   }
   if (action === 'delete-song') {
@@ -2167,7 +2310,7 @@ async function doAction(action, button) {
   if (action === 'discard-upload') {
     uploadDraft = null;
     button.form.reset();
-    button.form.elements.namedItem('source_mode').dispatchEvent(new Event('change',{bubbles:true}));
+    syncUploadMode(button.form);
     button.form.querySelector('[data-restored]').hidden = true;
     return;
   }
@@ -2347,6 +2490,15 @@ async function loadLyricsFile(control) {
 
 root.addEventListener('change', event => {
   const control = event.target;
+  if (control.hasAttribute('data-batch-song')) {
+    if (separateBatch && separateBatchActive()) {
+      if (control.checked) separateBatch.selected.add(control.dataset.batchSong);
+      else separateBatch.selected.delete(control.dataset.batchSong);
+      paintSongs();
+      document.querySelector(`#song-list [data-batch-song="${CSS.escape(control.dataset.batchSong)}"]`)?.focus();
+    }
+    return;
+  }
   if (control.hasAttribute('data-lyric-file')) {
     void loadLyricsFile(control);
     return;
@@ -2385,12 +2537,7 @@ root.addEventListener('change', event => {
     return;
   }
   if (control.id === 'upload-source-mode') {
-    const backing = control.value !== 'original', form = control.form;
-    const file = form.querySelector('#upload-source-file'), reference = form.querySelector('[name="reference"]');
-    file.name = backing ? 'backing' : 'original';
-    form.querySelector('#upload-source-label').textContent = backing ? '歌曲或伴奏文件' : '原唱文件';
-    form.querySelector('#upload-reference-label').hidden = !backing;
-    reference.disabled = !backing;
+    syncUploadMode(control.form);
     return;
   }
   if (control.dataset.guidePersonal !== undefined) { engine.setMonitor('guide', Number(control.value)).catch(e => notify(e.message)); return; }
@@ -2402,6 +2549,61 @@ root.addEventListener('change', event => {
 
 let downloadFilters = {q: '', singer: '', page: 1}, recordRequest = 0, modernRecordingFormats = true;
 const helperRoute = () => 'parties/' + state.party.id + '/separation-helpers';
+let storageTimer = null;
+const storageBytes = n => {
+  const value = Number(n) || 0;
+  if (value >= 1024 ** 3) return (value / 1024 ** 3).toFixed(2) + ' GB';
+  if (value >= 1024 ** 2) return (value / 1024 ** 2).toFixed(1) + ' MB';
+  return (value / 1024).toFixed(0) + ' KB';
+};
+const storageTime = value => value ? new Date(value).toLocaleString('zh-CN', {hour12:false}) : '暂无';
+
+async function drawStorage() {
+  const current = panel, content = document.getElementById('storage-content');
+  if (!current || current.name !== 'storage' || !content) return;
+  clearTimeout(storageTimer);
+  try {
+    const data = await api('admin/storage');
+    if (panel !== current || !content.isConnected) return;
+    const disk = data.disk || {}, library = data.library || {}, breakdown = library.breakdown || {};
+    const recordings = data.recordings || {}, cache = data.cache || {}, temp = data.temp || {};
+    const deleted = data.deletedPending || {}, reclaimable = data.reclaimable || {}, last = data.lastCleanup, next = data.nextCleanup || {};
+    const percent = Number(disk.percent || 0);
+    const warning = data.guard?.mode === 'low'
+      ? '<div class="notice">磁盘可用空间偏低，系统已暂停重型后台任务并开始整理可回收缓存。恢复后会自动继续。</div>'
+      : percent >= 90 ? '<div class="notice">磁盘使用率已达 ' + percent + '%，请尽快清理缓存或已删除歌曲。</div>' : '';
+    content.innerHTML = `${warning}
+      <div class="record-card"><strong>磁盘</strong>
+        <small class="muted">总容量 ${storageBytes(disk.total)} · 已用 ${storageBytes(disk.used)} (${percent}%) · 可用 ${storageBytes(disk.free)}</small>
+        <div style="height:8px;border-radius:4px;background:rgba(128,128,128,.25);overflow:hidden;margin-top:8px"><i style="display:block;height:100%;width:${Math.min(100, percent)}%;background:${percent >= 90 ? '#d9534f' : '#4f8cff'}"></i></div>
+      </div>
+      <div class="record-card"><strong>空间分布</strong>
+        <small class="muted">曲库占用：${storageBytes(library.bytes)}（${library.songs || 0} 首）</small>
+        <small class="muted">用户录音占用：${storageBytes(recordings.bytes)}（${recordings.folders || 0} 个）</small>
+        <small class="muted">播放缓存占用：${storageBytes(cache.bytes)} / 上限 ${storageBytes(cache.capBytes)}（${cache.entries || 0} 首）</small>
+        <small class="muted">临时文件占用：${storageBytes(temp.bytes)}（${temp.files || 0} 个）</small>
+        <small class="muted">已删除歌曲待回收：${storageBytes(deleted.bytes)}（${deleted.songs || 0} 首）</small>
+        <small class="muted">当前可安全释放：${storageBytes(reclaimable.total)}（缓存 ${storageBytes(reclaimable.cache)} + 临时 ${storageBytes(reclaimable.temp)}）</small>
+        <small class="muted">曲库细分：无损 ${storageBytes(breakdown.lossless)} · 播放 ${storageBytes(breakdown.streaming)} · 原文件 ${storageBytes(breakdown.originals)} · 参考 ${storageBytes(breakdown.reference)} · 缓存 ${storageBytes(breakdown.playbackCache)} · 变调缓存 ${storageBytes(breakdown.pitchCache)} · 其他 ${storageBytes(breakdown.other)}</small>
+      </div>
+      <div class="record-card"><strong>自动清理</strong>
+        <small class="muted">最近一次清理：${last ? storageTime(last.at) + ' · 释放 ' + storageBytes(last.bytes) : '暂无记录'}</small>
+        <small class="muted">下次预计清理：录音 ${storageTime(next.recording)} · 存储 ${storageTime(next.storage)}</small>
+        <small class="muted">等待空间的任务：${data.pausedTasks || 0} 个 · 统计更新时间：${storageTime(data.generatedAt)}</small>
+      </div>
+      <div class="row">
+        <button class="secondary" data-action="storage-check">重新检查</button>
+        <button class="secondary" data-action="storage-preview">预览清理</button>
+        <button class="primary" data-action="storage-clean">清理安全缓存</button>
+      </div>
+      <div id="storage-result" aria-live="polite"></div>`;
+    storageTimer = setTimeout(() => { if (panel === current) drawStorage(); }, 8000);
+  } catch (error) {
+    if (panel === current && content.isConnected) {
+      content.innerHTML = `<p class="muted">${esc(error.message)}</p><button class="secondary" data-action="storage-check">重试</button>`;
+    }
+  }
+}
 
 async function drawSeparationHelpers() {
   const current = panel, content = document.getElementById('separation-helper-content');

@@ -17,6 +17,21 @@
 .voice-dot { width: 7px; height: 7px; background: var(--line-strong); border-radius: 50%; flex-shrink: 0; }
 .has-speaker .voice-dot { background: var(--good); }
 .voice-panel ul { list-style: none; padding: 0; margin: 0; }
+.voice-seats > li { flex-wrap: wrap; }
+.voice-seats .chat-control, .person-actions .chat-control {
+  flex: 0 0 100%; display: flex; align-items: center; gap: 10px; min-width: 0; width: 100%;
+}
+.chat-control:empty, .chat-control .chat-close[hidden] { display: none; }
+.chat-control .chat-close { flex: none; min-height: 40px; padding: 6px 10px; font-size: 14px; }
+.chat-control .room-level, .stage-levels .room-level {
+  flex: 1; min-width: 0; display: grid; grid-template-columns: minmax(0,1fr) auto;
+  gap: 2px 10px; align-items: center; color: var(--ink); font-size: 14px;
+}
+.room-level span { text-overflow: ellipsis; overflow: hidden; white-space: nowrap; }
+.room-level output { color: var(--accent); font-weight: 600; font-variant-numeric: tabular-nums; }
+.room-level input[type=range] { grid-column: 1/-1; width: 100%; min-width: 0; padding: 0; margin: 0; min-height: 34px; accent-color: var(--accent); }
+.now-playing .stage-level-open { flex: none; margin-left: auto; white-space: nowrap; font-size: 13px; min-height: 36px; padding: 5px 9px; }
+@media(max-width:360px) { .now-playing .stage-level-open { font-size: 12px; padding-inline: 6px; } }
 .voice-panel li { padding: 12px 0; border-bottom: 1px solid var(--line); }
 .voice-panel li:last-child { border-bottom: none; }
 .voice-seats li, .clip-title, .voice-actions { display: flex; align-items: center; gap: 10px; }
@@ -38,3 +53,10 @@
   .voice-strip button { padding-inline: 5px; font-size: 12px; gap: 3px; }
   .voice-strip svg { display: none; }
 }
+
+.device-check{box-sizing:border-box;width:min(91vw,390px);max-height:85dvh;overflow:auto;margin:auto;padding:22px;border:0;border-radius:22px;color:#391f3b;background:#fffaf6;box-shadow:0 24px 60px #210d2430;text-align:left}
+.device-check::backdrop{background:#23152985}
+.device-check h2{font-size:19px;margin:0 0 16px}
+.device-check p{font-size:15px;line-height:1.6}
+.device-check [role=status]{color:#9d2d49;font-weight:650}
+.device-check .button-row{display:flex;justify-content:flex-end;gap:10px}

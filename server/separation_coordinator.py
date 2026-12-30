@@ -1,9 +1,14 @@
 """Share ownership of the existing UVR spool with the HTTP helper service."""
 from contextlib import contextmanager
 from pathlib import Path
+import shutil
 import sqlite3
 import time
 from uuid import uuid4
+
+MIN_FREE = 3 * 1024 ** 3
+LOW_WATERMARK = int(3.5 * 1024 ** 3)
+RESUME_WATERMARK = int(4.5 * 1024 ** 3)
 
 
 class Coordination:
@@ -79,6 +84,81 @@ class Coordination:
     def release(self, song, run):
         self.db.execute("DELETE FROM separation_leases WHERE song=? AND worker='server' AND run=?", (song, run))
 
+    def still_owned(self, song, run):
+        """False once a reset cancelled this attempt (lease removed)."""
+        return self.db.execute(
+            "SELECT 1 FROM separation_leases WHERE song=? AND worker='server' AND run=?",
+            (song, run)).fetchone() is not None
+
     def recover(self):
         # systemd has stopped the previous worker and its model process group.
         self.db.execute("DELETE FROM separation_leases WHERE worker='server'")
+
+    # ---- Shared disk budget (same tables as server/storage-guard.mjs) ----
+    def _prune_disk(self, now):
+        self.db.execute('DELETE FROM disk_reservations WHERE expires<=?', (now,))
+
+    def _mode(self, effective, now):
+        row = self.db.execute("SELECT value FROM disk_state WHERE key='mode'").fetchone()
+        mode = row[0].strip('"') if row else 'normal'
+        low_row = self.db.execute("SELECT value FROM disk_state WHERE key='lowSince'").fetchone()
+        low_since = int(low_row[0]) if low_row else 0
+        if effective < LOW_WATERMARK:
+            if mode != 'low':
+                low_since = now
+            mode = 'low'
+        elif mode == 'low' and effective >= RESUME_WATERMARK:
+            mode = 'normal'
+            low_since = 0
+        self.db.execute("INSERT OR REPLACE INTO disk_state(key,value) VALUES('mode',?)", ('"' + mode + '"',))
+        self.db.execute("INSERT OR REPLACE INTO disk_state(key,value) VALUES('lowSince',?)", (str(low_since),))
+        return mode
+
+    def disk_available(self, data, now=None):
+        now = int(time.time() * 1000) if now is None else now
+        free = shutil.disk_usage(data).free
+        self._prune_disk(now)
+        reserved = self.db.execute('SELECT COALESCE(SUM(bytes),0) FROM disk_reservations WHERE expires>?', (now,)).fetchone()[0]
+        return free, reserved, free - reserved
+
+    def reserve_disk(self, data, owner, need, ttl_ms, now=None, emergency=False):
+        now = int(time.time() * 1000) if now is None else now
+        need = int(max(0, need))
+        with self.transaction():
+            self._prune_disk(now)
+            free = shutil.disk_usage(data).free
+            reserved = self.db.execute('SELECT COALESCE(SUM(bytes),0) FROM disk_reservations WHERE expires>?', (now,)).fetchone()[0]
+            effective = free - reserved
+            mode = self._mode(effective, now)
+            threshold = MIN_FREE if emergency else (RESUME_WATERMARK if mode == 'low' else LOW_WATERMARK)
+            if effective - need < threshold:
+                return None
+            lease = str(uuid4())
+            self.db.execute('INSERT INTO disk_reservations(id,owner,ref,bytes,created,expires,note) VALUES(?,?,?,?,?,?,?)',
+                            (lease, owner, '', need, now, now + ttl_ms, 'uvr separation'))
+            return lease
+
+    def disk_admits(self, data, need, now=None, emergency=False):
+        now = int(time.time() * 1000) if now is None else now
+        need = int(max(0, need))
+        with self.transaction():
+            self._prune_disk(now)
+            free = shutil.disk_usage(data).free
+            reserved = self.db.execute('SELECT COALESCE(SUM(bytes),0) FROM disk_reservations WHERE expires>?', (now,)).fetchone()[0]
+            effective = free - reserved
+            mode = self._mode(effective, now)
+            threshold = MIN_FREE if emergency else (RESUME_WATERMARK if mode == 'low' else LOW_WATERMARK)
+            return effective - need >= threshold
+
+    def release_disk(self, lease):
+        if lease:
+            try:
+                self.db.execute('DELETE FROM disk_reservations WHERE id=?', (lease,))
+            except sqlite3.Error:
+                pass
+
+    def disk_mode_snapshot(self, data, now=None):
+        free, reserved, effective = self.disk_available(data, now)
+        now = int(time.time() * 1000) if now is None else now
+        mode = self._mode(effective, now)
+        return {'free': free, 'reserved': reserved, 'effective': effective, 'mode': mode}

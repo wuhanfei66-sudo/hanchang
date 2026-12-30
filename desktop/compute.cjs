@@ -8,9 +8,9 @@ const {Readable,Transform}=require('node:stream');
 const {pipeline}=require('node:stream/promises');
 const execute=promisify(execFile);
 const origin='https://47.100.163.186/sing/';
-const runtimeFile='HanSing-Separation-Helper-1.0-Windows-x64.zip';
-const runtimeDigest='80d8d07aec3445ecd43c71d993a419ade3578edbdc9ad008977cb0c107693524';
-const runtimeSize=126022832;
+const runtimeFile='HanSing-Separation-Helper-1.1-Windows-x64.zip';
+const runtimeDigest='4a04e0b0338431cde6277cc817b7ba32963b795f6a60347999d7ae4c1ba8a7ff';
+const runtimeSize=126022709;
 
 function install({ipcMain,window,app,session}){
  let busy=false,child=null,cancellation=null;

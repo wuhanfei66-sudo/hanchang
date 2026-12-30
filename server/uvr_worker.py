@@ -26,6 +26,7 @@ MODEL_SHA256 = '8289784cda38543ff431add4070662813311a8cccfc0112ca82f76d9dba2b4ca
 MAX_TIMEOUT = 7200
 MAX_STALL = 600
 MIN_FREE = 3 * 1024 ** 3
+SPACE_ADMIN_AFTER_MS = 30 * 60 * 1000
 MAIN_PRIORITY_TTL = 8.0
 
 
@@ -208,6 +209,49 @@ class Worker:
                     continue
         return sorted(result, key=lambda item: item[1].get('created', 0) if isinstance(item[1].get('created', 0), (int, float)) else 0)
 
+    def space_label(self, job):
+        now_ms = now()
+        cleaning = False
+        try:
+            import json as _json
+            guard = _json.loads((self.data / 'storage' / 'disk-state.json').read_text(encoding='utf-8'))
+            cleaning = int(guard.get('cleaningUntil') or 0) > now_ms
+        except (OSError, ValueError, AttributeError):
+            pass
+        if cleaning:
+            return 'cleaning'
+        if now_ms - int(job.get('waitingSince') or now_ms) > SPACE_ADMIN_AFTER_MS:
+            return 'admin'
+        return 'waiting'
+
+    def wait_for_space(self, job):
+        """Pause without failing or spending a retry; resume after hysteresis."""
+        now_ms = now()
+        job.update(state='waiting_space', stage='waiting_space', progress=0,
+                   spaceStage='waiting', waitingSince=job.get('waitingSince') or now_ms,
+                   errorCode='low_disk', retryable=True)
+        job.pop('error', None)
+        job['spaceStage'] = self.space_label(job)
+
+    def retry_waiting_space(self, file, job):
+        source = self.data / 'songs' / job.get('song', '') / 'separation-source.wav'
+        try:
+            size = source.stat().st_size
+        except OSError:
+            size = 64 * 1024 ** 2
+        need = max(256 * 1024 ** 2, size * 4)
+        if self.coordination.disk_admits(self.data, need):
+            job.update(state='queued', spaceStage='resuming', stage='resuming', progress=0)
+            job.pop('errorCode', None)
+            job.pop('error', None)
+            self.save(file, job)
+            return True
+        label = self.space_label(job)
+        if job.get('spaceStage') != label:
+            job['spaceStage'] = label
+            self.save(file, job)
+        return False
+
     def recover(self):
         for file, job in self.queue_files():
             if job.get('state') == 'running':
@@ -215,6 +259,12 @@ class Worker:
                     job.update(state='queued', progress=0, stage='handoff')
                 else:
                     job.update(state='failed', error='分离进程中断，等待自动恢复', errorCode='interrupted', retryable=True, finished=now())
+                self.save(file, job)
+            elif job.get('state') == 'failed' and job.get('errorCode') == 'invalid_input' and '空间不足' in str(job.get('error', '')):
+                # Legacy low-disk failures were wrongly permanent; make them wait again.
+                job.update(state='waiting_space', stage='waiting_space', progress=0, spaceStage='waiting',
+                           waitingSince=now(), errorCode='low_disk', retryable=True)
+                job.pop('error', None); job.pop('finished', None)
                 self.save(file, job)
         self.coordination.recover()
 
@@ -231,19 +281,37 @@ class Worker:
                 return False
             current, run = claimed
             try:
-                self.process_job(file, current)
+                self.process_job(file, current, run)
             finally:
                 self.coordination.release(current['song'], run)
             return True
 
-    def process_job(self, file, job):
+    def job_superseded(self, file, job):
+        # A reset removes the job file; a new attempt writes its own identity.
+        try:
+            current = read_json(Path(file))
+        except (OSError, ValueError):
+            return True
+        return current.get('song') != job.get('song') or current.get('created') != job.get('created')
+
+    def attempt_superseded(self, file, job, run):
+        if run is not None and not self.coordination.still_owned(job.get('song'), run):
+            return True
+        return self.job_superseded(file, job)
+
+    def process_job(self, file, job, run=None):
         self.current = job
         job.update(state='running', started=now(), stage='preparing', progress=0)
         job.pop('error', None)
         job.pop('cached', None)
         job.pop('report', None)
+        job.pop('spaceStage', None)
+        job.pop('waitingSince', None)
+        job.pop('errorCode', None)
         self.save(file, job)
         self.heartbeat(force=True)
+        disk_lease = None
+        superseded = False
         try:
             folder, source, output = paths(self.data, job['song'])
             if (folder / '.deleted').exists():
@@ -268,9 +336,12 @@ class Worker:
                     return
                 except (OSError, ValueError, wave.Error):
                     pass
-            if shutil.disk_usage(self.data).free < MIN_FREE:
-                job['error'] = '服务器可用空间不足，请管理员整理后重试'
-                raise ValueError('insufficient disk space')
+            # Disk pressure pauses the job without failing it or spending retries.
+            need = max(256 * 1024 ** 2, source.stat().st_size * 4)
+            disk_lease = self.coordination.reserve_disk(self.data, 'uvr', need, MAX_TIMEOUT * 1000 + 10 * 60 * 1000)
+            if disk_lease is None:
+                self.wait_for_space(job)
+                return
             (output / 'worker-cache.json').unlink(missing_ok=True)
             # Only engine-owned abandoned temporary directories are disposable.
             # Uploaded sources, stems, recordings and all other files survive.
@@ -302,6 +373,10 @@ class Worker:
                 pending = b''
                 try:
                     while self.child.poll() is None:
+                        if self.attempt_superseded(file, job, run):
+                            superseded = True
+                            self.terminate_child()
+                            raise ValueError('job superseded')
                         if (folder / '.deleted').exists():
                             job['cancelled'] = True
                             self.terminate_child()
@@ -364,16 +439,26 @@ class Worker:
             if (folder / '.deleted').exists():
                 job['cancelled'] = True
                 raise ValueError('song deleted')
+            if self.attempt_superseded(file, job, run):
+                superseded = True
+                raise ValueError('job superseded')
             report = validate_outputs(output, source_hash, config_hash)
+            if self.attempt_superseded(file, job, run):
+                superseded = True
+                raise ValueError('job superseded')
             atomic_json(output / 'worker-cache.json', {'version': 1, 'configSha256': config_hash, 'sourceSha256': source_hash, 'modelSha256': MODEL_SHA256})
             job.update(state='ready', progress=1, stage='ready', finished=now(), report=report)
         except Exception as error:
             self.terminate_child()
-            permanent = isinstance(error, (FileNotFoundError, PermissionError)) or str(error) in ('prepared source changed', 'missing prepared source', 'insufficient disk space', 'invalid stem output path')
-            job.update(state='cancelled' if job.get('cancelled') else 'failed', finished=now(), retryable=not permanent and not job.get('cancelled'), errorCode='cancelled' if job.get('cancelled') else 'interrupted' if self.stopping else 'invalid_input' if permanent else 'separation_failed', error=job.get('error') or ('歌曲已删除' if job.get('cancelled') else '分离进程中断，等待自动恢复' if self.stopping else '原唱分离失败，可点击恢复处理；仍失败时联系管理员检查文件或服务'))
+            if not superseded:
+                permanent = isinstance(error, (FileNotFoundError, PermissionError)) or str(error) in ('prepared source changed', 'missing prepared source', 'invalid stem output path')
+                job.update(state='cancelled' if job.get('cancelled') else 'failed', finished=now(), retryable=not permanent and not job.get('cancelled'), errorCode='cancelled' if job.get('cancelled') else 'interrupted' if self.stopping else 'invalid_input' if permanent else 'separation_failed', error=job.get('error') or ('歌曲已删除' if job.get('cancelled') else '分离进程中断，等待自动恢复' if self.stopping else '原唱分离失败，可点击恢复处理；仍失败时联系管理员检查文件或服务'))
         finally:
             self.child = None
-            self.save(file, job)
+            if disk_lease:
+                self.coordination.release_disk(disk_lease)
+            if not superseded:
+                self.save(file, job)
             self.current = None
             self.heartbeat(force=True)
 
@@ -383,7 +468,9 @@ class Worker:
         while not self.stopping:
             worked = False
             for file, job in self.queue_files():
-                if job.get('state') == 'queued' and self.run_job(file, job):
+                if job.get('state') == 'waiting_space':
+                    self.retry_waiting_space(file, job)
+                elif job.get('state') == 'queued' and self.run_job(file, job):
                     worked = True
                     break
             self.heartbeat()

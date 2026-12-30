@@ -60,7 +60,7 @@ test('三方真实套接字合唱，分句权限、同时抢麦、独立录音�
  s.set('tuning:'+party.id,{vocal:1,backing:1,reverb:0,highpass:0,threshold:0});
  const api='http://'+host+'/api/parties/'+party.id+'/';
  const request=async(who,action,params={},ok=true)=>{
-  const r=await fetch(api+'action',{method:'POST',headers:{Authorization:'Bearer '+who.token,'Content-Type':'application/json'},body:JSON.stringify({action,...params})});
+  const r=await fetch(api+'action',{method:'POST',headers:{Authorization:'Bearer '+who.token,'Content-Type':'application/json'},body:JSON.stringify({calibration:{milliseconds:120,confidence:.92,spreadMs:1},action,...params})});
   const j=await r.json();assert.equal(r.ok,ok,action+' '+j.error);return j.state?.live;
  };
  const connect=async who=>{

@@ -5,13 +5,14 @@ import {PitchTracks, songAudioDir, validSemitones} from './pitch.mjs';
 import {VERSION} from '../shared/version.mjs';
 
 import {canDeleteSong,canEditSong,canRecoverSong} from '../shared/permissions.mjs';
+import {needsSeparation,resetSongSeparation} from './reseparate.mjs';
 import {installDirectory} from './room-directory.mjs';
 import {installRecordings} from './recordings.mjs';
 import {giftNotice,stickerLibrary,summarizeParty} from './social.mjs';
 import {repairFilename} from './text.mjs';
 import {aiSettings} from './ai-config.mjs';
 import {installMicClips} from './mic-clips.mjs';
-import {handleTalk, releaseVoice, clearVoice, voiceSnapshot} from './voice.mjs';
+import {handleTalk, releaseVoice, clearVoice, voiceSnapshot, closeChatMic, setVoiceLevel} from './voice.mjs';
 import {roomBroadcast,sendControl,sendAudio} from './room-broadcast.mjs';
 import {ensureLyricTiming,finishImportedLyrics,importedLyricDetail,needsLrcWords} from './lyric-timing.mjs';
 import {validLyricLanguage} from '../shared/lyric-languages.mjs';
@@ -30,13 +31,19 @@ import {Store,id,check} from './store.mjs';
 import {AudioRoom,unpack,receiveBackup} from './audio.mjs';
 import {Jobs,command,safeEndpoint} from './jobs.mjs';
 import {SeparationHelpers} from './separation-helpers.mjs';
+import {StorageGuard} from './storage-guard.mjs';
+import {TrackCache} from './track-cache.mjs';
+import {installStorage} from './storage.mjs';
 
 const project=path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 export function createServer({dataDir=process.env.DATA_DIR||path.join(project,'data'),audio=true,idleMs,distDir=path.join(project,'dist')}={}){
  const store=new Store(dataDir),app=express(),server=http.createServer(app),rooms=new Map(),clients=new Set();
  try{store.claimRoomServer();}catch(error){store.close();throw error;}
+ const guard=new StorageGuard(dataDir);
+ const trackCache=new TrackCache({dataDir,store,guard});
+ store.storageNotice=()=>guard.notice();
  const slots=roomSlots(store,clients,rooms,idleMs);
- const pitch=new PitchTracks(dataDir,command);
+ const pitch=new PitchTracks(dataDir,command,{trackCache,guard});
  const uploads=path.join(dataDir,'songs');fs.mkdirSync(uploads,{recursive:true});fs.mkdirSync(path.join(dataDir,'downloads'),{recursive:true});
  // Enable only when the app port is private and the sole upstream is Caddy.
  const trustOneProxy=process.env.HAN_TRUST_ONE_PROXY==='1';
@@ -54,13 +61,13 @@ export function createServer({dataDir=process.env.DATA_DIR||path.join(project,'d
  app.disable('x-powered-by');app.set('trust proxy',trustOneProxy?1:'loopback');
  app.use((req,res,next)=>{const origin=req.headers.origin;if(!allowedOrigin(origin,req.headers.host))return res.status(403).json({error:'不允许的来源'});if(origin){res.set('Access-Control-Allow-Origin',origin);res.set('Vary','Origin');res.set('Access-Control-Allow-Headers','Authorization,Content-Type,X-Recording-Expected,X-Recording-Final,X-Backing-Expected,X-Compute-Lease,Range');res.set('Access-Control-Expose-Headers','Content-Range,Accept-Ranges');res.set('Access-Control-Allow-Methods','GET,POST,PUT,DELETE,OPTIONS');}res.set('X-Content-Type-Options','nosniff');res.set('Referrer-Policy','no-referrer');if(req.method==='OPTIONS')return res.sendStatus(204);next();});
  app.use(express.json({limit:'512kb'}));
- const helpers=new SeparationHelpers(store,dataDir);
+ const helpers=new SeparationHelpers(store,dataDir,guard);
  helpers.routes(app,limit);
  app.get('/api/health',(req,res)=>res.json({ok:true,version:VERSION,rooms:rooms.size,audio:audio?[...rooms.values()].every(r=>r.encoder.ready):false,now:Date.now()}));
  app.post('/api/identity',(req,res)=>{limit('identity:'+req.ip,20);if(req.body.admin)verifyAdmin(req.body.adminKey);const u=store.identity(req.body.name);if(req.body.admin)store.set('admin-user:'+u.id,true);res.json({...u,admin:!!req.body.admin});});
  app.use('/api',(req,res,next)=>{if(req.method==='GET'&&req.path==='/rooms')return next();if(/^\/(?:downloads(?:\/[A-Za-z0-9][A-Za-z0-9._-]*)?|stickers(?:\/[a-f0-9]{20}\.(?:gif|webp))?|avatars\/[a-f0-9-]{36}-[a-f0-9]{20}\.png|recording-media\/[A-Za-z0-9_-]{43})$/.test(req.path))return next();req.user=store.user((req.headers.authorization||'').replace(/^Bearer /,''));if(!req.user)return res.status(401).json({error:'请先登录'});limit('api:'+req.user.id,300);next();});
  installMicClips(app,{store,dataDir,limit});
- function room(party){if(!audio)return null;if(!rooms.has(party)){const r=new AudioRoom(store,party,dataDir);r.on('recorded',id=>recordings.schedule(id));
+ function room(party){if(!audio)return null;if(!rooms.has(party)){const r=new AudioRoom(store,party,dataDir,trackCache);r.on('recorded',id=>recordings.schedule(id));
    r.on('receipt',(user,performance,durable)=>{
     for(const c of clients)if(c.party===party&&c.user.id===user)send(c,{type:'recording-ack',performance,durable});
    });
@@ -74,6 +81,7 @@ export function createServer({dataDir=process.env.DATA_DIR||path.join(project,'d
  function send(client,obj){sendControl(client,JSON.stringify(obj));}
  function broadcastLibrary(skip){
   for(const party of new Set([...clients].map(client=>client.party)))if(party!==skip)broadcast(party);
+  for(const party of rooms.keys())prefetchParty(party);
  }
  const avatars=path.join(dataDir,'avatars'),avatarName=/^[a-f0-9-]{36}-[a-f0-9]{20}\.png$/;
  app.get('/api/avatars/:file',(req,res)=>{
@@ -119,7 +127,37 @@ export function createServer({dataDir=process.env.DATA_DIR||path.join(project,'d
    try{advance(party);}catch(error){console.warn('排麦推进失败:',error.message);}
   }
   broadcastLibrary();
- },helpers,deferHeavy);
+ },helpers,deferHeavy,{guard,trackCache});
+ const prefetchTokens=new Set(), preparingQueue=new Set();
+ async function roomTracks(song,semitones=0,priority='playback'){
+  if(!trackCache||!song||song.filename==='desktop-audio')return;
+  try{await trackCache.ensure(song,semitones,null,{priority});}
+  catch(error){
+   if(error.code==='LOW_DISK')throw Object.assign(new Error('服务器正在整理空间，歌曲已加入等待队列，恢复后将自动继续'),{status:507});
+   throw error;
+  }
+ }
+ function prefetchParty(party){
+  if(!trackCache||prefetchTokens.has(party))return;
+  const items=[];
+  const live=rooms.get(party)?.live;
+  if(live){const s=store.get('SELECT * FROM songs WHERE id=?',live.song);if(s&&s.filename!=='desktop-audio')items.push({song:s,semitones:live.semitones||0});}
+  for(const row of store.all("SELECT s.*,COALESCE(k.semitones,0) semitones FROM queue q JOIN songs s ON s.id=q.song LEFT JOIN queue_pitch k ON k.id=q.id WHERE q.party=? ORDER BY q.position LIMIT 4",party)){
+   if(row.filename!=='desktop-audio')items.push({song:row,semitones:row.semitones||0});
+  }
+  const seen=new Set(),unique=items.filter(item=>{if(seen.has(item.song.id))return false;seen.add(item.song.id);return true;});
+  if(!unique.length)return;
+  prefetchTokens.add(party);
+  (async()=>{
+   try{
+    for(const item of unique){
+     if(item.semitones)continue;
+     try{await trackCache.ensure(item.song,0,null,{priority:'background'});}
+     catch(error){if(error.code==='LOW_DISK')break;}
+    }
+   }finally{prefetchTokens.delete(party);}
+  })().catch(()=>{});
+ }
  function catalogSong(song,party,{deleted=false}={}){
   return store.get(`SELECT * FROM songs WHERE id=? AND (party=? OR COALESCE(filename,'')<>'desktop-audio') ${deleted?'':'AND deleted_at IS NULL'}`,song,party);
  }
@@ -173,6 +211,8 @@ export function createServer({dataDir=process.env.DATA_DIR||path.join(project,'d
  app.get('/api/parties/:party',(req,res)=>{store.membership(req.params.party,req.user.id);slots.wake(req.params.party);res.type('application/json').send(stateJson(req.params.party,req.user.id));});
  app.post('/api/parties/:party/action',async(req,res)=>{
   const p=req.params.party,result=await action(p,req.user,req.body);
+  if(['queue','unqueue','skip','reorder','delete-song','start','finish','end','retry'].includes(req.body.action))prefetchParty(p);
+  if(['close-chat-mic','voice-level','stage-level'].includes(req.body.action))return res.json({ok:true,result});
   if(req.body.action==='lyric-scroll'){
    for(const client of clients)if(client.party===p)send(client,{type:'lyric-scroll',performance:room(p).live.id,ratio:room(p).live.lyricScroll,at:room(p).live.lyricScrollAt});
    return res.json({ok:true});
@@ -187,11 +227,66 @@ export function createServer({dataDir=process.env.DATA_DIR||path.join(project,'d
   const body=stateJson(p,req.user.id,{},shared,req.body.knownCatalog);
   res.type('application/json').send(JSON.stringify({ok:true,result}).slice(0,-1)+',"state":'+body+'}');
  });
- let closing=false;function advance(p){if(closing||slots.sleeping(p))return null;const r=room(p);if(!r||r.live||store.party(p).status!=='active')return null;if(Date.now()<(r.holdUntil||0)){clearTimeout(r.advanceTimer);r.advanceTimer=setTimeout(()=>{r.advanceTimer=null;advance(p);},r.holdUntil-Date.now()+30);r.advanceTimer.unref();return null;}const q=queuedSong(p);if(!q)return null;const song=catalogSong(q.song,p);if(song?.status!=='ready')return null;if(q.duet&&!sheet(song))return null;const perf=r.start(q.user,song,q.semitones,q.duet);store.run('DELETE FROM queue WHERE id=?',q.id);return perf;}
+ let closing=false;function advance(p){
+  if(closing||slots.sleeping(p))return null;
+  const r=room(p);if(!r||r.live||store.party(p).status!=='active')return null;
+  if(Date.now()<(r.holdUntil||0)){clearTimeout(r.advanceTimer);r.advanceTimer=setTimeout(()=>{r.advanceTimer=null;advance(p);},r.holdUntil-Date.now()+30);r.advanceTimer.unref();return null;}
+  const q=queuedSong(p);if(!q)return null;
+  const song=catalogSong(q.song,p);if(song?.status!=='ready')return null;
+  if(q.duet&&!sheet(song))return null;
+  if(trackCache&&!q.semitones&&!trackCache.ready(song)){
+   const key=p+':'+song.id;
+   if(!preparingQueue.has(key)){
+    preparingQueue.add(key);prefetchParty(p);
+    trackCache.ensure(song,0,null,{priority:'playback'}).then(()=>{
+     preparingQueue.delete(key);
+     try{advance(p);broadcast(p);}catch(error){console.warn('排麦推进失败:',error.message);}
+    }).catch(error=>{
+     preparingQueue.delete(key);
+     if(error.code==='LOW_DISK'){
+      clearTimeout(r.advanceTimer);
+      r.advanceTimer=setTimeout(()=>{r.advanceTimer=null;advance(p);},5200);r.advanceTimer.unref();
+     }else console.warn('播放音轨准备失败:',error.message);
+    });
+   }
+   return null;
+  }
+  const perf=r.start(q.user,song,q.semitones,q.duet);
+  store.run('DELETE FROM queue WHERE id=?',q.id);return perf;
+ }
  async function action(p,user,input){check(input&&typeof input.action==='string','操作无效');const uid=user.id;const member=store.membership(p,uid);slots.wake(p);const r=room(p);
+  function checkCalibration(){
+   const c=input.calibration;
+   check(c&&Number.isInteger(c.milliseconds)&&c.milliseconds>=0&&c.milliseconds<=2000&&
+    Number.isFinite(c.confidence)&&c.confidence>=.28&&c.confidence<=1.001&&
+    Number.isFinite(c.spreadMs)&&c.spreadMs>=0&&c.spreadMs<=40,
+    '首次演唱请完成设备校准。旧版请刷新或使用新版网页。',409);
+  }
+  if(['play','duet-join'].includes(input.action))checkCalibration();
   if(['edit-song','delete-song','lyrics','align'].includes(input.action)&&localOwner(p,uid)){
    const song=catalogSong(input.song,p);
    check(song?.owner===uid,'房主只能修改自己上传的歌曲',403);
+  }
+  if(input.action==='close-chat-mic'||input.action==='voice-level'){
+   store.active(p);store.admin(p,uid);
+   check(typeof input.user==='string','请选择成员');store.membership(p,input.user);
+   limit('voice-control:'+uid,180);
+   if(input.action==='close-chat-mic'){
+    check(uid!==input.user,'请使用关闭麦克风');
+    closeChatMic(r,input.user,send);
+   }else setVoiceLevel(r,input.user,input.level);
+   return;
+  }
+  if(input.action==='stage-level'){
+   store.active(p);store.admin(p,uid);limit('stage-level:'+uid,180);
+   check(r?.live && r.live.id===input.performance,'这首歌已结束，请重新打开调音',409);
+   const {channel,level}=input;
+   const max=channel==='backing'?150:channel==='lead'||(channel==='partner'&&r.live.duet?.partner)?400:0;
+   check(max>0&&Number.isInteger(level)&&level>=0&&level<=max,'调节的声道或音量无效');
+   r.audienceLevels??={};
+   r.audienceLevels[channel]=level;
+   for(const c of clients)if(c.party===p)send(c,{type:'stage-level',performance:r.live.id,levels:r.audienceLevels});
+   return r.audienceLevels;
   }
   if(input.action==='sticker'){store.active(p);limit('chat:'+uid,40);check(!member.muted,'你已被禁言',403);const sticker=stickers.find(item=>item.id===input.sticker);check(sticker,'表情不存在');return store.message(p,uid,JSON.stringify(sticker),'sticker');}
   if(input.action==='chat'){store.active(p);limit('chat:'+uid,40);check(!member.muted,'你已被禁言',403);return store.message(p,uid,String(input.text||''));}
@@ -217,6 +312,7 @@ export function createServer({dataDir=process.env.DATA_DIR||path.join(project,'d
    const song=catalogSong(input.song,p);
    check(song,'歌曲不存在');
    check(song.status==='ready','歌曲尚未就绪');
+   checkCalibration();
    const duet=input.duet===true;if(duet)check(!member.muted&&sheet(song),'合唱需要开麦权限、逐句歌词和原唱人声');
    const semitones=input.semitones??0;
    check(validSemitones(semitones),'升降调范围为-6至+6个半音');
@@ -238,7 +334,7 @@ export function createServer({dataDir=process.env.DATA_DIR||path.join(project,'d
    return {mode:perf?.user===uid?'live':'queued',performance:perf?.id};
   }
   if(input.action==='unqueue'){store.run('DELETE FROM queue WHERE party=? AND user=?',p,uid);return;}
-  if(input.action==='start'){store.active(p);check(r,'声音服务未启用',503);const next=queuedSong(p);check(next,'请先选歌排麦');check(next.user===uid||member.role==='admin'||member.role==='host','还未轮到你');const singer=next.user,s=store.get('SELECT * FROM songs WHERE id=?',next.song);check(s.status==='ready','伴奏未就绪');const perf=r.start(singer,s,next.semitones,next.duet);store.run('DELETE FROM queue WHERE id=?',next.id);return perf;}
+  if(input.action==='start'){store.active(p);check(r,'声音服务未启用',503);const next=queuedSong(p);check(next,'请先选歌排麦');check(next.user===uid||member.role==='admin'||member.role==='host','还未轮到你');const singer=next.user,s=store.get('SELECT * FROM songs WHERE id=?',next.song);check(s.status==='ready','伴奏未就绪');await roomTracks(s,next.semitones,'playback');const perf=r.start(singer,s,next.semitones,next.duet);store.run('DELETE FROM queue WHERE id=?',next.id);return perf;}
   if(input.action==='play'||input.action==='pause'||input.action==='seek'){store.active(p);check(r?.live?.user===uid,'只有演唱者能控制伴奏',403);check(!input.performance||input.performance===r.live.id,'演唱已切换',409);if(r.live.duet&&input.action!=='pause')check(r.live.duet.leadReady&&r.live.duet.partnerReady,'请等待两位歌手准备好伴奏',409);r.control(input.action,input.position);return;}
   if(input.action==='finish'){check(r?.live,'当前无人演唱');check(!input.performance||input.performance===r.live.id,'演唱已切换',409);check(performer(r.live,uid)||['admin','host'].includes(member.role),'无权结束演唱',403);r.finish();return;}
   if(input.action==='role'){store.admin(p,uid);check(['host','audience'].includes(input.role),'角色无效');check(input.user!==store.party(p).owner,'房主身份不能移除');check(store.membership(p,input.user).role!=='admin','管理员身份由Key登录管理');if(input.role==='host')store.run("UPDATE members SET role='audience' WHERE party=? AND role='host'",p);store.run('UPDATE members SET role=? WHERE party=? AND user=?',input.role,p,input.user);return;}
@@ -292,6 +388,29 @@ export function createServer({dataDir=process.env.DATA_DIR||path.join(project,'d
    if(song.status==='queued'&&!song.retry_at)return {alreadyQueued:true};
    check(song.status==='failed'||song.status==='queued'&&song.retry_at>Date.now(),'歌曲正在正常处理或已就绪，无需恢复',409);limit('retry-song:'+song.id,2);
    store.run("UPDATE songs SET status='queued',detail='已加入恢复队列',retry_at=0,processing_retries=0 WHERE id=?",song.id);broadcastLibrary(p);return;
+  }
+  if(input.action==='reseparate'){
+   check(canRecoverSong(member.role),'无权重新分离',403);
+   if(store.party(p).status!=='active')check(member.role==='admin','本场聚会已结束，需要管理员重新分离',409);
+   const song=catalogSong(input.song,p);check(song,'歌曲不存在',404);check(needsSeparation(song),'这首歌已经分离完成，无需重新分离',409);checkOffStage(song.id);
+   limit('reseparate-song:'+song.id,3);
+   resetSongSeparation({store,dataDir,helpers,song});broadcastLibrary(p);return {queued:true,song:song.id};
+  }
+  if(input.action==='reseparate-batch'){
+   store.admin(p,uid);
+   check(Array.isArray(input.songs),'请选择要重新分离的歌曲');
+   const ids=[...new Set(input.songs.filter(value=>typeof value==='string'))];
+   check(ids.length>0,'请选择要重新分离的歌曲');check(ids.length<=100,'一次最多选择100首歌曲');
+   limit('reseparate-batch:'+uid,6);
+   const started=[],skipped=[];
+   for(const songId of ids){
+    const song=catalogSong(songId,p);
+    if(!song){skipped.push({song:songId,reason:'not_found'});continue;}
+    if(!needsSeparation(song)){skipped.push({song:songId,reason:'not_unseparated'});continue;}
+    if([...rooms.values()].some(r=>r.live?.song===song.id)){skipped.push({song:songId,reason:'on_stage'});continue;}
+    resetSongSeparation({store,dataDir,helpers,song});started.push(song.id);
+   }
+   broadcastLibrary(p);return {started,skipped};
   }
   if(input.action==='delete-song'){
    check(canDeleteSong(member.role),'只有管理员能删除歌曲',403);const song=catalogSong(input.song,p,{deleted:true});check(song,'歌曲不存在',404);if(song.deleted_at)return {deleted:true};checkOffStage(song.id);
@@ -348,8 +467,10 @@ export function createServer({dataDir=process.env.DATA_DIR||path.join(project,'d
  app.post('/api/parties/:party/upload',async(req,res)=>{
   store.active(req.params.party);
   limit('upload:'+req.user.id,10);
-  const {bavail,bsize}=fs.statfsSync(dataDir);
-  check(bavail*bsize>1024**3,'服务器剩余空间不足');
+  const need=Math.max(320*1024**2,Number(req.headers['content-length'])||0);
+  const lease=guard.reserve('upload',need,{ttl:600000,note:'song upload'});
+  check(lease,'服务器正在整理空间，请稍后再上传',507);
+  try{
   const song=id(),folder=path.join(uploads,song);
   fs.mkdirSync(folder,{mode:0o700});
   let imported;
@@ -373,6 +494,7 @@ export function createServer({dataDir=process.env.DATA_DIR||path.join(project,'d
   }
   broadcastLibrary();
   res.json({id:song,imported:!!imported});
+  }finally{guard.release(lease.id);}
  });
  app.post('/api/parties/:party/songs/:song/key',async(req,res)=>{const s=catalogSong(req.params.song,req.params.party);check(s&&(!localOwner(req.params.party,req.user.id)||s.owner===req.user.id)&&canEditSong(store.membership(req.params.party,req.user.id).role,req.user.id,s,req.params.party),'无权补充密钥',403);check(s.status==='needs_key','该歌曲当前无需补充密钥',409);checkOffStage(s.id);const result=await multipart(req,path.join(uploads,s.id));check(result.files.key,'请选择密钥文件');store.run("UPDATE songs SET status='queued',detail='',processing_retries=0,retry_at=0 WHERE id=?",s.id);res.json({ok:true});broadcastLibrary();});
  app.get('/api/parties/:party/songs/:song/audio',(req,res)=>{sendSongAudio(req,res,'backing');});
@@ -421,7 +543,8 @@ export function createServer({dataDir=process.env.DATA_DIR||path.join(project,'d
    if(performance.ended&&(isFinal||b.length))recordings.schedule(performance.id);
    res.json({ok:true,durable:tape.durable,recording:partner?summary.partner:summary});
   });
- const recordings=installRecordings(app,{store,dataDir,deferExports:deferHeavy});
+ const recordings=installRecordings(app,{store,dataDir,deferExports:deferHeavy,guard});
+ const storage=installStorage(app,{store,dataDir,guard,trackCache});
  app.get('/api/stickers',(req,res)=>res.json({items:stickers}));
  app.get('/api/stickers/:asset',(req,res)=>{const match=/^([a-f0-9]{20})\.(gif|webp)$/.exec(req.params.asset);check(match&&stickers.some(s=>s.id===match[1]),'表情不存在',404);res.set('Cache-Control','public, max-age=31536000, immutable');res.sendFile(path.join(dataDir,'stickers',req.params.asset));});
  app.get('/api/parties/:party/results',(req,res)=>{store.admin(req.params.party,req.user.id);check(store.party(req.params.party).status==='ended','歌会结束后才整理统计',409);res.json(store.setting('results:'+req.params.party)||summarizeParty(store,req.params.party));});
@@ -466,7 +589,7 @@ export function createServer({dataDir=process.env.DATA_DIR||path.join(project,'d
  const resourceTimer=audio?setInterval(reportLoad,4000):null;
  resourceTimer?.unref();
  const cleanup=setInterval(()=>{const now=Date.now();slots.sweep(now);for(const [party,r]of rooms){const present=[...clients].filter(c=>c.party===party&&c.ws.readyState===WebSocket.OPEN);if(r.live&&[r.live.user,r.live.duet?.partner].some(id=>id&&!present.some(c=>c.user.id===id))){r.singerAbsentSince??=now;if(now-r.singerAbsentSince>60000){r.finish('interrupted');}}else r.singerAbsentSince=null;if(!r.live&&!present.length){r.emptySince??=now;if(now-r.emptySince>60000){r.close();rooms.delete(party);}}else r.emptySince=null;}},10000);cleanup.unref();
- async function close(){closing=true;updates.close();clearInterval(rateTimer);recordings.close();jobs.close();clearInterval(cleanup);clearInterval(heartbeat);clearInterval(resourceTimer);for(const c of clients)c.ws.terminate();for(const r of rooms.values()){clearTimeout(r.advanceTimer);r.close();}await Promise.all([new Promise(resolve=>server.close(resolve)),new Promise(resolve=>wss.close(resolve))]);helpers.close();store.close();}
- return {app,server,store,rooms,jobs,helpers,recordings,broadcast,slots,close};
+ async function close(){closing=true;updates.close();clearInterval(rateTimer);recordings.close();storage.close();jobs.close();clearInterval(cleanup);clearInterval(heartbeat);clearInterval(resourceTimer);for(const c of clients)c.ws.terminate();for(const r of rooms.values()){clearTimeout(r.advanceTimer);r.close();}await Promise.all([new Promise(resolve=>server.close(resolve)),new Promise(resolve=>wss.close(resolve))]);trackCache.close();helpers.close();guard.close();store.close();}
+ return {app,server,store,rooms,jobs,helpers,recordings,storage,guard,trackCache,broadcast,slots,close};
 }
 if(process.argv[1]&&path.resolve(process.argv[1])===fileURLToPath(import.meta.url)){const app=createServer();app.server.listen(Number(process.env.PORT)||3220,process.env.HOST||'127.0.0.1',()=>console.log(`Han Sing ${VERSION} listening`));for(const signal of ['SIGTERM','SIGINT'])process.on(signal,()=>app.close().then(()=>process.exit(0)));}

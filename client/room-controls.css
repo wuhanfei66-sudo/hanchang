@@ -102,6 +102,11 @@ details.group:not([open]) { gap: 0; }
 .song-toolbar input { flex: 1; }
 .song-toolbar select { flex: none; width: auto; }
 .song-toolbar .secondary { flex: none; padding-inline: 14px; }
+.song-batch-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; padding: 6px 10px; border-radius: var(--radius-m); background: var(--wash); font-size: 13px; }
+.song-batch-bar > span { flex: 1 1 140px; color: var(--muted); }
+.song-batch-bar .secondary, .song-batch-bar .quiet { min-height: 34px; padding: 2px 12px; font-size: 13px; }
+.batch-check { flex: none; display: grid; place-items: center; width: 34px; min-height: 44px; cursor: pointer; }
+.batch-check input { width: 18px; height: 18px; margin: 0; accent-color: var(--accent, #4f8cff); }
 .song-item.own-audio { margin-top: 6px; border-top: 1px solid var(--line); border-radius: 0; }
 .song-list {
   flex: 1;
@@ -305,6 +310,24 @@ details.group:not([open]) { gap: 0; }
 .duet-submit small { color: var(--muted); overflow-wrap: anywhere; }
 
 /* Uploads */
+.stack[data-form="upload"], .upload-lyrics { gap: 12px; }
+.upload-sources, .song-meta-fields, .lyric-import-fields {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: end;
+  gap: 10px;
+}
+.upload-lyrics { display: flex; flex-direction: column; padding-top: 12px; border-top: 1px solid var(--line); }
+.lyric-import-fields { grid-template-columns: minmax(0, 1fr) minmax(112px, 34%); }
+@media (max-width: 520px) {
+  .upload-sources { grid-template-columns: minmax(0, 1fr); }
+  .lyric-import-fields { grid-template-columns: minmax(0, 1fr) 108px; }
+  .lyric-import-fields select { padding-left: 8px; }
+}
+@media (max-width: 359px) {
+  .lyric-import-fields input[type="file"] { padding-inline: 4px; font-size: 13px; }
+  .lyric-import-fields input::file-selector-button { padding-inline: 5px; margin-right: 4px; }
+}
 #upload-progress { color: var(--muted); font-size: 14px; }
 progress { display: block; width: 100%; height: 6px; margin-top: 8px; accent-color: var(--brand); }
 .batch-upload-list { margin: 0; padding-inline-start: 24px; }

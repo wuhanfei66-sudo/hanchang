@@ -4,10 +4,9 @@ const audioExtensions = new Set('mp3 flac wav wave m4a m4b aac alac ogg oga opus
 const lyricsExtensions = ['lrc', 'alrc', 'irc', 'txt'];
 const normalized = text => text.normalize('NFC').toLowerCase();
 
-export const uploadModeOptions = '<option value="backing" selected>直接播放歌曲或伴奏</option><option value="original">从原唱分离伴奏（需另配分离服务）</option>';
+export const uploadModeOptions = '<option value="original" selected>从原唱分离伴奏</option><option value="backing">直接播放歌曲或伴奏</option>';
 
 // The server chooses its processing path from the uploaded file field.
-// Require an explicit choice before queuing a separation job.
 export function setUploadSource(data, mode, file) {
   const source = mode === 'original' ? 'original' : 'backing';
   const reference = source === 'backing' ? data.get('reference') : null;

@@ -5,6 +5,7 @@ import {setTimeout as delay} from 'node:timers/promises';
 import {fileURLToPath} from 'node:url';
 import {Store} from './store.mjs';
 import {cleanupMovies,initMovies,nextMovie,processMovie} from './mv-jobs.mjs';
+import {StorageGuard} from './storage-guard.mjs';
 
 const data=process.env.DATA_DIR||'/var/lib/han-sing';
 const store=new Store(data);
@@ -24,18 +25,21 @@ try{
     if(job)await processMovie(store,data,job);
   }else{
     const entry=fileURLToPath(import.meta.url);
+    const guard=new StorageGuard(data);
     while(true){
       cleanupMovies(store,data);
       const busy=roomBusy();
-      const candidate=nextMovie(store,Date.now(),busy);
-      const orphan=!busy&&store.get("SELECT 1 FROM recording_movies WHERE status='rendering'");
+      const low=guard.low();
+      const candidate=nextMovie(store,Date.now(),busy||low);
+      const orphan=!busy&&!low&&store.get("SELECT 1 FROM recording_movies WHERE status='rendering'");
       const available=Number(fs.readFileSync('/proc/meminfo','utf8').match(/^MemAvailable:\s+(\d+)/m)?.[1]||0);
       const pressure=Number(fs.readFileSync('/proc/pressure/memory','utf8').match(/^full avg10=(\d+(?:\.\d+)?)/m)?.[1]||0);
-      if((candidate||orphan)&&available>=700*1024&&pressure<0.5){
+      if((candidate||orphan)&&!low&&available>=700*1024&&pressure<0.5){
         const processJob=spawnSync('flock',['-n',path.join(data,'.offline-media.lock'),process.execPath,entry,'--once',...(busy?['--local-only']:[])],{stdio:'inherit'});
         if(processJob.error)console.warn('MV worker:',processJob.error.message);
       }
       await delay(4000);
     }
+    guard.close();
   }
 }finally{store.close();}

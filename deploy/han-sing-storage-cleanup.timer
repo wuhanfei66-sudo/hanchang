@@ -1,0 +1,11 @@
+[Unit]
+Description=Hourly Han Sing storage recycle and intermediate cleanup
+
+[Timer]
+OnCalendar=*-*-* *:15:00 Asia/Shanghai
+Persistent=true
+AccuracySec=1min
+Unit=han-sing-storage-cleanup.service
+
+[Install]
+WantedBy=timers.target

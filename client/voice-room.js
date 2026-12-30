@@ -1,5 +1,6 @@
 // The voice strip lives outside the stage and the message list. Speaking
 // updates must not redraw the lyrics, replace a focused input or scroll chat.
+import {chatControl, refreshLevels} from './room-levels.js';
 const route = 'me/mic-clips';
 const mb = 1024 * 1024;
 const clock = seconds => {
@@ -85,15 +86,34 @@ export function createVoiceUI({context, api, apiBase, layer, esc, icon, notify})
     if (page.name === 'voice') {
       set(el.querySelector('[data-seat-count]'), count);
       const list = el.querySelector('.voice-seats');
-      const rows = seats.map(seat => {
+      // Keep the range node stable as talk indicators update mid-drag.
+      const stale = new Map(Array.from(list.children, row => [row.dataset.user, row]));
+      for (const seat of seats) {
         const status = seat.clip ? '正在放录音' : seat.muted ? '已静音' :
           seat.speaking ? '正在说话' : seat.continuous ? '麦克风已开' : '按住说话';
-        return `<li class="${seat.speaking || seat.clip ? 'is-speaking' : ''}">
-          ${icon(seat.clip ? 'play' : seat.muted ? 'mute' : 'mic')}
-          <strong>${esc(name(seat))}${identity.id === seat.user ? '（我）' : ''}</strong><small>${status}</small>
-        </li>`;
-      }).join('') || '<li class="muted">还没有人打开麦克风</li>';
-      if (rows !== page.rows) { list.innerHTML = rows; page.rows = rows; }
+        let row = stale.get(seat.user);
+        stale.delete(seat.user);
+        const admin=member?.role==='admin';
+        const key=JSON.stringify([admin,name(seat),seat.clip,seat.muted]);
+        if(!row){
+          row=document.createElement('li');
+          row.dataset.user=seat.user;
+          list.append(row);
+        }
+        row.classList.toggle('is-speaking',!!(seat.speaking||seat.clip));
+        if(row.dataset.key!==key){
+          row.dataset.key=key;
+          const me=identity.id===seat.user;
+          row.innerHTML=icon(seat.clip?'play':seat.muted?'mute':'mic')+
+            '<strong>'+esc(name(seat))+(me?'（我）':'')+'</strong><small></small>'+
+            (admin?chatControl(seat.user,esc(name(seat)),state,me):'');
+          if(seat.clip)row.querySelector('.room-level')?.remove();
+        }
+        set(row.querySelector('small'),status);
+      }
+      for(const row of stale.values())row.remove();
+      if(!seats.length)list.innerHTML='<li class="muted">还没有人打开麦克风</li>';
+      refreshLevels(el,state);
     } else {
       for (const button of el.querySelectorAll('[data-clip]')) {
         const playing = button.dataset.clip === voice.clip?.id;
@@ -160,6 +180,7 @@ export function createVoiceUI({context, api, apiBase, layer, esc, icon, notify})
     </div>` : `<div class="stack voice-panel">
       <p class="muted">打开麦克风后可以直接说话，全房可听。语音不混入演唱录音。建议戴耳机，减少回声。</p>
       ${controls}
+      ${context().member?.role==='admin'?'<small class="muted">语音音量对全房生效，松开滑块保存。强制闭麦后对方仍可重新开麦或按住说话。</small>':''}
       <section><h3 data-seat-count></h3><ul class="voice-seats"></ul></section>
       <p class="muted">关闭麦克风后仍可以按住说话。轮到你唱歌时，会自动切换到演唱模式。</p>
     </div>`, name);

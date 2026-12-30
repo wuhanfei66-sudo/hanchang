@@ -17,5 +17,14 @@ class RetentionTests(unittest.TestCase):
   self.assertEqual(m.cleanup(self.root,self.now)['deleted'],1)
  def test_symlink_never_deletes_external_target(self):
   pid=str(uuid.uuid4());outside=self.root/'outside';outside.mkdir();(outside/'keep').write_text('keep');(self.root/'recordings'/pid).symlink_to(outside,target_is_directory=True);self.db.execute('INSERT INTO performances VALUES(?,?)',(pid,self.now-73*3600000));self.db.commit();report=m.cleanup(self.root,self.now);self.assertFalse(report['ok']);self.assertTrue((outside/'keep').exists())
+ def test_active_preview_and_movie_render_are_protected(self):
+  pid,folder=self.add(73);marker=folder/'.active-test-token'
+  marker.write_text(json.dumps({'pid':os.getpid(),'at':self.now}))
+  report=m.cleanup(self.root,self.now);self.assertEqual(report['protected'],1);self.assertEqual(report['deleted'],0);self.assertTrue(folder.exists())
+  marker.unlink()
+  self.db.executescript('CREATE TABLE recording_movies(performance TEXT,layout TEXT,status TEXT, updated INTEGER);');self.db.execute("INSERT INTO recording_movies VALUES(?,?,?,?)",(pid,'wide','rendering',self.now));self.db.commit()
+  report=m.cleanup(self.root,self.now);self.assertEqual(report['protected'],1);self.assertTrue(folder.exists())
+  self.db.execute("UPDATE recording_movies SET status='ready' WHERE performance=?",(pid,));self.db.commit()
+  report=m.cleanup(self.root,self.now);self.assertEqual(report['deleted'],1);self.assertFalse(folder.exists())
 
 if __name__=='__main__':unittest.main()

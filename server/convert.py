@@ -47,6 +47,8 @@ def main():
         for block in iter(lambda:f.read(1024*1024),b''):digest.update(block)
     if args.prepare_original:
         target=out/'separation-source.wav'
+        (out/'separation-source.flac').unlink(missing_ok=True)
+        (out/'.separation-source.flac.tmp').unlink(missing_ok=True)
         run(['-y','-i',str(decoded),'-map','0:a:0','-t','1800','-ar','44100','-ac','2','-c:a','pcm_s16le',str(target)])
         with wave.open(str(target),'rb') as audio:
             frames=audio.getnframes();rate=audio.getframerate()
@@ -54,7 +56,26 @@ def main():
         if not frames:raise ValueError('没有可播放的音频')
         duration=frames/rate
         if duration>=1800:raise ValueError('单曲最长30分钟')
-        print(json.dumps({'duration':duration,'sha256':digest.hexdigest(),'preparedOriginal':True,'file':target.name,'sampleRate':rate},ensure_ascii=False))
+        flac_ready=False
+        flac_target=out/'separation-source.flac';tmp=out/'.separation-source.flac.tmp'
+        try:
+            tmp.unlink(missing_ok=True)
+            run(['-y','-i',str(target),'-map','0:a:0','-c:a','flac','-sample_fmt','s16','-compression_level','5','-ar','44100','-ac','2','-f','flac',str(tmp)])
+            probe=subprocess.run(['ffprobe','-v','error','-select_streams','a:0','-show_entries','stream=codec_name,sample_rate,channels,bits_per_raw_sample,duration_ts','-of','json',str(tmp)],capture_output=True,text=True,timeout=60)
+            info=json.loads(probe.stdout)['streams'][0] if probe.returncode==0 else {}
+            if not (info.get('codec_name')=='flac' and int(info.get('sample_rate',0))==rate and int(info.get('channels',0))==2
+                    and int(info.get('bits_per_raw_sample',0))==16 and int(info.get('duration_ts',-1))==frames):
+                raise ValueError('FLAC参考音频格式校验失败')
+            with wave.open(str(target),'rb') as audio:
+                pcm=hashlib.sha256(audio.readframes(frames)).hexdigest()
+            decoded=subprocess.run(['ffmpeg','-nostdin','-v','error','-threads','1','-i',str(tmp),'-map','0:a:0','-f','s16le','-c:a','pcm_s16le','-'],capture_output=True,timeout=120).stdout
+            if hashlib.sha256(decoded).hexdigest()!=pcm:
+                raise ValueError('FLAC参考音频无损校验失败')
+            tmp.replace(flac_target);flac_ready=True
+        except Exception as error:
+            tmp.unlink(missing_ok=True)
+            flac_ready=False
+        print(json.dumps({'duration':duration,'sha256':digest.hexdigest(),'preparedOriginal':True,'file':target.name,'sampleRate':rate,'flacReady':flac_ready},ensure_ascii=False))
         return
     prefix='guide' if args.guide else 'backing'
     run(['-y','-i',str(decoded),'-map','0:a:0','-t','1800','-ar','48000','-ac','2','-c:a','pcm_s16le','-f','s16le',str(out/(prefix+'.s16'))])

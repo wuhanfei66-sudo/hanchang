@@ -52,6 +52,13 @@ try{
   window.notices=[];
   const e=window.engine=new AudioEngine({user:{id:'self'},base:new URL(location.href),notify:message=>notices.push(message),onChange(){}});
   await e.init();
+  // Emulate the current voice protocol: only an open socket and an ACK
+  // for the current lease may enable capture. No real room is contacted.
+  e.attach({readyState:1,bufferedAmount:0,send(data){
+   if(typeof data!=='string')return;
+   const req=JSON.parse(data);
+   if(req.type==='talk'&&req.enabled)queueMicrotask(()=>e.talkAck(!req.muted,{...req,seated:true}));
+  }});
   window.room=(role='audience',live=null)=>({members:[{id:'self',role}],party:{id:'test',status:'active'},live,queue:[],songs:[]});
   window.song={id:'current',user:'self',song:'test',at:Date.now(),position:1,epoch:1,playing:true,recording:{}};
   e.backingBuffers.set('test:0',e.ctx.createBuffer(1,48000*90,48000));
@@ -81,7 +88,7 @@ try{
    const mic=e.microphone();
    check('native default appears in device menu',mic.selected==='native:builtin'&&(await mic.options()).some(o=>o.id===mic.selected));
    await e.ensureMic();await drain();check('queue preflight releases input',idle());
-   await e.startTalk();e.talkAck(true);await drain();check('press to talk uses built-in',window.session&&counts.service);
+   await e.startTalk();await drain();check('press to talk uses built-in',window.session&&counts.service);
    e.stopTalk();await drain();check('button up releases input',idle());
    await e.startMicTest();await drain();
    let frames=0;e.onTestFrame=()=>frames++;
@@ -101,12 +108,14 @@ try{
    await hide(true);await e.sync(room());await hide(false);check('lost role in background does not reopen',idle()&&!e.backing);
    await mic.select('');await drain();check('manual system input probe is closed',counts.web>0&&idle());
    check('system selection persists',localStorage.getItem('han.microphone-input')==='system');
-   await e.startTalk();e.talkAck(true);await drain();check('manual system input works',window.lastTrack.readyState==='live');
+   await e.startTalk();await drain();check('manual system input works',window.lastTrack.readyState==='live');
    e.stopTalk();await drain();check('web tracks stopped not disabled',idle()&&!mic.stream);
    await e.sync(room('host'));await drain();check('host waits for consent',idle());await e.toggleMic();await drain();check('host active',counts.service&&window.lastTrack.readyState==='live');
    await hide(true);check('host releases on lock',idle());
-   await hide(false);check('host restored',counts.service&&window.lastTrack.readyState==='live');
-   await mic.select('native:builtin');await drain();check('change back to native',window.lastTrack.readyState==='ended'&&window.session);
+   await hide(false);check('ended chat lease stays closed on resume',idle());
+   await e.toggleMic();await drain();check('explicitly join again',counts.service&&window.lastTrack.readyState==='live');
+   await mic.select('native:builtin');await drain();check('device switch closes chat lease',idle());
+   await e.toggleMic();await drain();check('change back to native',window.lastTrack.readyState==='ended'&&window.session);
    await e.sync(room());await drain();
    window.delayed=true;
    const start=e.startTalk().catch(()=>{});
@@ -121,7 +130,9 @@ try{
    window.dispatchEvent(new Event('pagehide'));await drain();
    check('pagehide suspends audio even before visibilitychange',idle()&&e.ctx.state==='suspended');
    window.dispatchEvent(new Event('pageshow'));await drain();
-   check('pageshow restores live host',window.session&&counts.service&&e.ctx.state==='running');
+   check('pageshow does not reopen chat',idle()&&e.ctx.state==='running');
+   await e.sync(room('audience',song));await drain();
+   check('active singer gets mic',window.session&&counts.service);
    const beforeStop=window.session;
    window.dispatchEvent(new Event('han-hidden'));await drain();
    check('native stop releases even without a DOM visibility change',idle());

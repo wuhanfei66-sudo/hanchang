@@ -1,8 +1,8 @@
 [Unit]
-Description=Delete Han Sing recordings older than 72 hours daily
+Description=Delete Han Sing recordings older than 72 hours every hour
 
 [Timer]
-OnCalendar=*-*-* 03:30:00 Asia/Shanghai
+OnCalendar=*-*-* *:05:00 Asia/Shanghai
 Persistent=true
 AccuracySec=1min
 Unit=han-sing-recording-cleanup.service

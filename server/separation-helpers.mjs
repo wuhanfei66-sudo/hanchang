@@ -5,6 +5,7 @@ import {randomBytes, randomUUID} from 'node:crypto';
 import {DatabaseSync} from 'node:sqlite';
 import {check, hash} from './store.mjs';
 import {readJob, writeJob} from './jobs.mjs';
+import {StorageGuard, MIN_FREE as GUARD_MIN_FREE} from './storage-guard.mjs';
 
 const LEASE_MS = 75000;
 const HANDOFF_MS = 90000;
@@ -56,9 +57,11 @@ function wavFrames(file) {
 }
 
 export class SeparationHelpers {
- constructor(store, dataDir) {
+ constructor(store, dataDir, guard = null) {
   this.store = store;
   this.dataDir = path.resolve(dataDir);
+  this.ownsGuard = !guard;
+  this.guard = guard || new StorageGuard(dataDir);
   this.spool = path.join(this.dataDir, 'uvr-jobs');
   fs.mkdirSync(this.spool, {recursive:true, mode:0o700});
   this.db = new DatabaseSync(path.join(this.spool, 'coordination.sqlite'));
@@ -81,7 +84,7 @@ export class SeparationHelpers {
   try { const result = work(); this.db.exec('COMMIT'); return result; }
   catch (error) { this.db.exec('ROLLBACK'); throw error; }
  }
- close() { clearInterval(this.timer); this.db.close(); }
+ close() { clearInterval(this.timer); this.db.close(); if (this.ownsGuard) this.guard.close(); }
  jobFile(song) { return path.join(this.spool, song + '.json'); }
  folder(song) { return path.join(this.dataDir, 'songs', song); }
  source(song) { return path.join(this.folder(song), 'separation-source.wav'); }
@@ -92,6 +95,18 @@ export class SeparationHelpers {
  eligible(worker, party) { return worker.party === '*' || worker.party === party; }
  ownsJob(song) {
   return this.get("SELECT * FROM separation_leases WHERE song=? AND (worker='server' OR expires>?)", song, Date.now());
+ }
+ cancelSong(song) {
+  // Used when an admin or member restarts separation: helper leases and
+  // handoffs are revoked, and the server worker sees its lease disappear.
+  if (!UUID.test(song)) return;
+  this.transaction(() => {
+   for (const row of this.all('SELECT run FROM separation_leases WHERE song=?', song)) {
+    this.run('DELETE FROM disk_reservations WHERE ref=?', row.run);
+   }
+   this.run('DELETE FROM separation_leases WHERE song=?', song);
+   this.run('DELETE FROM separation_handoffs WHERE song=?', song);
+  });
  }
  online(party) {
   // The Windows app requests a new one-song token on each iteration.
@@ -181,8 +196,9 @@ export class SeparationHelpers {
  }
  enoughDisk(reserve = 0) {
   const stat = fs.statfsSync(this.dataDir);
-  return stat.bavail * stat.bsize >= MIN_FREE + reserve;
+  return stat.bavail * stat.bsize >= MIN_FREE + reserve && stat.bavail * stat.bsize >= GUARD_MIN_FREE && this.guard.canReserve(reserve);
  }
+ rawDiskFree() { const stat = fs.statfsSync(this.dataDir); return stat.bavail * stat.bsize; }
  poll(worker, input) {
   return this.transaction(() => {
    const now = Date.now();
@@ -220,8 +236,11 @@ export class SeparationHelpers {
     catch { continue; }
     if (!this.enoughDisk(3 * size)) return null;
     const run = randomUUID(), expires = now + LEASE_MS;
+    const diskLease = this.guard.reserveIn(this.db, 'helper', 3 * size, {ttl: MAX_JOB_MS + 10 * 60000, note:'helper separation ' + song.id});
+    if (!diskLease) return null;
     this.run("INSERT OR REPLACE INTO separation_leases(song,worker,run,expires,deadline,stage) VALUES(?,?,?,?,?,'downloading')",
       song.id, worker.id, run, expires, now + MAX_JOB_MS);
+    this.run('UPDATE disk_reservations SET ref=? WHERE id=?', run, diskLease.id);
     this.run('INSERT INTO separation_staging(song,run) VALUES(?,?)', song.id, run);
     this.run('DELETE FROM separation_handoffs WHERE song=?', song.id);
     return {song:song.id, title:song.title, run, frames, size, sha256:job.inputSha256, leaseSeconds:LEASE_MS/1000};
@@ -245,6 +264,7 @@ export class SeparationHelpers {
   this.transaction(() => {
    this.activeLease(worker, song, run);
    this.run('DELETE FROM separation_leases WHERE song=? AND run=?', song, run);
+   this.run('DELETE FROM disk_reservations WHERE ref=?', run);
    this.run("INSERT OR REPLACE INTO separation_handoffs(song,target,expires) VALUES(?,'server',?)", song, Date.now() + HANDOFF_MS);
    this.run('UPDATE separation_helpers SET available=0 WHERE id=?', worker.id);
   });
@@ -258,7 +278,7 @@ export class SeparationHelpers {
   check(!this.uploads.has(key), '同一分轨正在上传，稍后重试', 409);
   const max = wavFrames(this.source(song)) * 4 + 65536;
   check(offset + bytes.length <= max, '分轨超过原唱时长', 413);
-  check(this.enoughDisk(bytes.length), '服务器空间不足，无法接收分轨', 507);
+  check(this.rawDiskFree() >= GUARD_MIN_FREE + bytes.length, '服务器空间不足，无法接收分轨', 507);
   this.uploads.add(key);
   try {
    fs.mkdirSync(folder, {mode:0o700, recursive:true});
@@ -295,6 +315,7 @@ export class SeparationHelpers {
     sourceSha256:job.inputSha256, modelSha256:this.settings.model_sha256});
    writeJob(file, {...job, state:'ready', stage:'ready', progress:1, finished:Date.now(), worker:'helper', report});
    this.run('DELETE FROM separation_leases WHERE song=? AND run=?', song, run);
+   this.run('DELETE FROM disk_reservations WHERE ref=?', run);
   });
   this.cleanStage(song, run);
  }
@@ -309,7 +330,9 @@ export class SeparationHelpers {
  }
  cleanExpired() {
   const now = Date.now();
+  for (const row of this.all("SELECT run FROM separation_leases WHERE worker<>'server' AND expires<=?", now)) this.run('DELETE FROM disk_reservations WHERE ref=?', row.run);
   this.run("DELETE FROM separation_leases WHERE worker<>'server' AND expires<=?", now);
+  this.run('DELETE FROM disk_reservations WHERE expires<=?', now);
   this.run('DELETE FROM separation_handoffs WHERE expires<=?', now);
   this.run('DELETE FROM separation_pair_codes WHERE expires<=?', now);
   this.run('DELETE FROM separation_helpers WHERE id IN (SELECT worker FROM separation_self_claims WHERE expires<=?)',now);

@@ -85,4 +85,28 @@ class LosslessMaster(unittest.TestCase):
             self.assertEqual(np.argmax(decode(cache/'vocal-aligned.flac')),19200)
 
 
+    def test_flac_only_song_and_frozen_export(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            base=pathlib.Path(tmp);folder=base/'recordings'/'take';song=base/'songs'/'song';folder.mkdir(parents=True);song.mkdir(parents=True)
+            t=np.arange(96000)/48000;voice=(.08*np.sin(2*np.pi*440*t)).astype('<f4');voice.tofile(folder/'vocal-original.f32')
+            (folder/'capture-format.json').write_text(json.dumps({'vocal':{'format':'f32le','channels':1}}))
+            for track,freq in (('backing','220'),('guide','330')):
+                subprocess.run(['ffmpeg','-nostdin','-v','error','-y','-f','lavfi','-i',f'sine=frequency={freq}:sample_rate=48000:duration=2',
+                    '-af','volume=0.1,pan=stereo|c0=c0|c1=c0','-ar','48000','-ac','2','-c:a','flac','-sample_fmt','s16',str(song/(track+'.flac'))],check=True)
+            rows=[{'kind':'event','action':'play','playing':True,'at':100700,'position':0,'epoch':2}]
+            for seq in range(100):rows.append({'kind':'vocal','seq':seq,'epoch':2,'at':100700+seq*20,'pos':seq*.02})
+            rows.append({'kind':'event','action':'finish','at':102700});(folder/'timing.jsonl').write_text('\n'.join(map(json.dumps,rows)))
+            args={'id':'take','song':'song','ended':102700,'duration':4,'desktop':False}
+            result=export(base,args);cache=folder/'download-v2'
+            self.assertEqual(result['version'],3)
+            self.assertTrue((cache/'mix.flac').is_file())
+            self.assertFalse((song/'backing.s16').exists());self.assertFalse((song/'guide.s16').exists())
+            self.assertIn(str(song/'backing.flac'),result['stamps']);self.assertIn(str(song/'guide.flac'),result['stamps'])
+            before=(cache/'mix.flac').stat().st_mtime_ns
+            import shutil;shutil.rmtree(song)
+            frozen=export(base,args)
+            self.assertEqual(frozen['revision'],result['revision'])
+            self.assertEqual((cache/'mix.flac').stat().st_mtime_ns,before)
+
+
 if __name__=='__main__':unittest.main(verbosity=2)

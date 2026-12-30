@@ -39,3 +39,16 @@ CREATE TABLE IF NOT EXISTS separation_self_claims (
   song TEXT NOT NULL,
   expires INTEGER NOT NULL
 );
+CREATE TABLE IF NOT EXISTS disk_reservations (
+  id TEXT PRIMARY KEY,
+  owner TEXT NOT NULL,
+  ref TEXT NOT NULL DEFAULT '',
+  bytes INTEGER NOT NULL,
+  created INTEGER NOT NULL,
+  expires INTEGER NOT NULL,
+  note TEXT NOT NULL DEFAULT ''
+);
+CREATE TABLE IF NOT EXISTS disk_state (
+  key TEXT PRIMARY KEY,
+  value TEXT NOT NULL
+);

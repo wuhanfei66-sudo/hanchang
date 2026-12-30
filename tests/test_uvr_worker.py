@@ -83,12 +83,21 @@ class WorkerTests(unittest.TestCase):
         self.assertIsNone(self.subject.child)
         self.assertFalse((self.folder / 'separated' / 'attempts').exists())
 
-    def test_low_disk_is_a_visible_failure(self):
+    def test_low_disk_waits_without_spending_retry_and_resumes(self):
         with patch.object(worker.shutil, 'disk_usage', return_value=type('Usage', (), {'free': 1})()):
             self.subject.run_job(self.file, self.job)
-        self.assertEqual(worker.read_json(self.file)['state'], 'failed')
-        self.assertIn('空间不足', worker.read_json(self.file)['error'])
-        self.assertFalse(worker.read_json(self.file)['retryable'])
+        result = worker.read_json(self.file)
+        self.assertEqual(result['state'], 'waiting_space')
+        self.assertEqual(result['errorCode'], 'low_disk')
+        self.assertTrue(result['retryable'])
+        self.assertNotIn('error', result)
+        self.assertEqual(result['spaceStage'], 'waiting')
+        self.assertFalse((self.folder / 'separated' / 'attempts').exists())
+        with patch.object(worker.shutil, 'disk_usage', return_value=type('Usage', (), {'free': 50 * 1024 ** 3})()):
+            self.assertTrue(self.subject.retry_waiting_space(self.file, result))
+        resumed = worker.read_json(self.file)
+        self.assertEqual(resumed['state'], 'queued')
+        self.assertEqual(resumed['spaceStage'], 'resuming')
 
     def test_deleted_song_never_starts_engine(self):
         (self.folder / '.deleted').write_text('removed')
@@ -153,6 +162,28 @@ class WorkerTests(unittest.TestCase):
         self.assertEqual(result['state'], 'failed')
         self.assertIn('超时', result['error'])
         self.assertEqual(worker.read_json(self.subject.queue / 'worker.json')['state'], 'idle')
+
+
+    @unittest.skipUnless(os.name == 'posix', 'supervisor uses Linux selectable pipes')
+    def test_reset_during_processing_stops_without_overwriting_new_job(self):
+        fresh = dict(self.job, state='queued', created=self.job['created'] + 1)
+        db_path = str(self.subject.queue / 'coordination.sqlite')
+        script = (
+            "import pathlib, sqlite3, time\n"
+            f"db = sqlite3.connect({db_path!r})\n"
+            f"db.execute('DELETE FROM separation_leases WHERE song=?', ({self.song!r},))\n"
+            "db.commit(); db.close()\n"
+            f"pathlib.Path({str(self.file)!r}).write_text({json.dumps(fresh)!r}, encoding='utf-8')\n"
+            "time.sleep(30)\n"
+        )
+        self.script.write_text(script, encoding='utf-8')
+        with patch.object(worker, 'MIN_FREE', 0):
+            self.subject.run_job(self.file, self.job)
+        self.assertIsNone(self.subject.child)
+        result = worker.read_json(self.file)
+        self.assertEqual(result['state'], 'queued')
+        self.assertEqual(result['created'], fresh['created'])
+        self.assertFalse((self.folder / 'separated' / 'worker-cache.json').exists())
 
 
 if __name__ == '__main__':

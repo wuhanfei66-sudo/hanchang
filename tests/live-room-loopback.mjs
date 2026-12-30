@@ -15,7 +15,7 @@ import {pack,unpack} from '../server/audio.mjs';
 import {vocalPosition} from '../client/audio-timing.js';
 
 const baseline=process.argv.includes('--baseline');
-const rate=48000, stepMs=20, samples=960, deviceMs=120, uplinkMs=20;
+const rate=48000, stepMs=20, samples=960, deviceMs=Number(process.env.HAN_LOOP_DELAY||120), uplinkMs=20;
 const markers=[500,1220,2020], duration=5;
 const until=async at=>{while(Date.now()<at)await sleep(at-Date.now());};
 const tone=(sample,hz)=>{
@@ -76,7 +76,7 @@ try{
  const action=async (name,params={})=>{
   const response=await fetch('http://'+host+'/api/parties/'+party.id+'/action',{
    method:'POST',headers:{Authorization:'Bearer '+singer.token,'Content-Type':'application/json'},
-   body:JSON.stringify({action:name,...params}),signal:AbortSignal.timeout(5000)
+   body:JSON.stringify({calibration:{milliseconds:deviceMs,confidence:.92,spreadMs:1},action:name,...params}),signal:AbortSignal.timeout(5000)
   });
   const result=await response.json();
   assert(response.ok,result.error);
@@ -117,7 +117,8 @@ try{
  await action('queue',{song});
  const live=await action('play');
  const anchor={start:1,position:0,epoch:live.epoch,performance:live.id};
- for(let capture=-400,seq=0;capture<2440;capture+=stepMs,seq++){
+ // Keep the complete last marker in the capture even on long audio paths.
+ for(let capture=-400,seq=0;capture<2320+deviceMs;capture+=stepMs,seq++){
   const pos=vocalPosition(live,anchor,anchor.start+capture/1000,deviceMs);
   const pcm=new Float32Array(samples);
   for(let j=0;j<samples;j++)pcm[j]=tone(Math.round(pos*rate)+j,880);

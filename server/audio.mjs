@@ -166,7 +166,7 @@ function trimBlocks(blocks,epoch,oldest){
 }
 
 export class AudioRoom extends EventEmitter{
- constructor(store,party,dataDir){super();this.store=store;this.party=party;this.dataDir=dataDir;this.live=null;this.encoder=new Encoder();this.encoder.on('packet',(p,m)=>{
+ constructor(store,party,dataDir,trackCache=null){super();this.store=store;this.party=party;this.dataDir=dataDir;this.trackCache=trackCache;this.live=null;this.encoder=new Encoder();this.encoder.on('packet',(p,m)=>{
   if(Date.now()-m.at<=220&&(m.kind!=='talk'||currentTalkPacket(this,m)))this.emit('audio',p,m);
  });this.encoder.on('fault',m=>this.emit('fault',m));this.encoder.on('recovered',()=>this.emit('recovered'));this.blocks=new Map();this.partnerBlocks=new Map();this.backingBlocks=new Map();this.tapes=new Map();this.talkers=new Map();this.talkStreams=new Map();this.nextStream=1;this.timer=setInterval(()=>this.tick(),10);this.timer.unref();this.fx={last:0,hp:0,low:0,env:0};this.reverb=new Float32Array(24000);this.reverbPos=0;this.seq=0;this.history=[];this.mixClock=new MixClock();this.liveSeen=new PacketSet(4*MAX_PACKETS);this.talkSeq=new Map();this.limiter=new LinkedLimiter();}
  get delay(){return this.mixClock.delay;}
@@ -219,14 +219,14 @@ export class AudioRoom extends EventEmitter{
   }
   return main;
  }
- start(user,song,semitones=0,duet=false){const lines=duet?sheet(song):null;check(!duet||lines,'合唱需要逐句歌词和原唱人声');const space=fs.statfsSync(this.dataDir);check(space.bavail*space.bsize>=512*1024**2,'录音空间不足，请先整理存储');check(!this.live,'已有演唱者',409);check(Date.now()>=(this.holdUntil||0),'上一首正在收尾，请稍候',409);if(this.fd!==undefined)fs.closeSync(this.fd);if(this.guideFd!==undefined)fs.closeSync(this.guideFd);this.guideFd=undefined;const tuning=this.store.setting('tuning:'+this.party,{});if(tuning.guide)this.store.set('tuning:'+this.party,{...tuning,guide:0});this.previousMix=undefined;this.blocks.clear();this.partnerBlocks.clear();this.backingBlocks.clear();this.history=[];const audioDir=songAudioDir(this.dataDir,song.id,semitones);const p={id:id(),semitones,party:this.party,user,song:song.id,status:'preparing',started:Date.now(),epoch:1,position:0,at:Date.now()+1800,playing:song.filename==='desktop-audio',prepared:song.filename==='desktop-audio',desktop:song.filename==='desktop-audio'};if(duet)p.duet={partner:null,parts:null,revision:0,times:[...lines.map(row=>row.time),song.duration]};if(p.desktop){p.at=Date.now();p.status='singing';}this.store.run('INSERT INTO performances(id,party,user,song,status,started,semitones) VALUES(?,?,?,?,?,?,?)',p.id,this.party,user,song.id,p.status,p.started,semitones);beginAtmosphere(this.store,this.party,p.id);this.live=p;this.playback=p;this.liveSeen.clear();this.positionClocks={};this.mixClock=new MixClock();if(p.desktop)this.mixClock.begin(p,tuning.offset);this.history.push({...p,at:Date.now()});this.song=song;this.fd=undefined;if(!p.desktop)this.fd=fs.openSync(path.join(audioDir,'backing.s16'),'r');const guideFile=path.join(audioDir,'guide.s16');if(!p.desktop&&song.guide_ready&&fs.existsSync(guideFile))this.guideFd=fs.openSync(guideFile,'r');this.tape(p.id).event({action:'prepare',...p,backingSha256:song.sha256,initialTuning:this.store.setting('tuning:'+this.party,{vocal:1,backing:.65,offset:0})});this.changed();return p;}
+ start(user,song,semitones=0,duet=false){const lines=duet?sheet(song):null;check(!duet||lines,'合唱需要逐句歌词和原唱人声');const space=fs.statfsSync(this.dataDir);check(space.bavail*space.bsize>=512*1024**2,'录音空间不足，请先整理存储');check(!this.live,'已有演唱者',409);check(Date.now()>=(this.holdUntil||0),'上一首正在收尾，请稍候',409);const audioDir=songAudioDir(this.dataDir,song.id,semitones);const desktop=song.filename==='desktop-audio';if(!desktop){const backingFile=path.join(audioDir,'backing.s16');check(fs.existsSync(backingFile),'伴奏音轨正在准备，请稍候再开始',409);if(song.guide_ready)check(fs.existsSync(path.join(audioDir,'guide.s16')),'原唱音轨正在准备，请稍候再开始',409);}if(this.fd!==undefined)fs.closeSync(this.fd);if(this.guideFd!==undefined)fs.closeSync(this.guideFd);this.guideFd=undefined;this.cachePin=desktop?null:this.trackCache?.pin(song.id,semitones)||null;const tuning=this.store.setting('tuning:'+this.party,{});if(tuning.guide)this.store.set('tuning:'+this.party,{...tuning,guide:0});this.previousMix=undefined;this.blocks.clear();this.partnerBlocks.clear();this.backingBlocks.clear();this.history=[];const p={id:id(),semitones,party:this.party,user,song:song.id,status:'preparing',started:Date.now(),epoch:1,position:0,at:Date.now()+1800,playing:song.filename==='desktop-audio',prepared:song.filename==='desktop-audio',desktop:song.filename==='desktop-audio'};if(duet)p.duet={partner:null,parts:null,revision:0,times:[...lines.map(row=>row.time),song.duration]};if(p.desktop){p.at=Date.now();p.status='singing';}this.store.run('INSERT INTO performances(id,party,user,song,status,started,semitones) VALUES(?,?,?,?,?,?,?)',p.id,this.party,user,song.id,p.status,p.started,semitones);beginAtmosphere(this.store,this.party,p.id);this.live=p;this.playback=p;this.audienceLevels={};this.liveSeen.clear();this.positionClocks={};this.mixClock=new MixClock();if(p.desktop)this.mixClock.begin(p,tuning.offset);this.history.push({...p,at:Date.now()});this.song=song;this.fd=undefined;if(!p.desktop)this.fd=fs.openSync(path.join(audioDir,'backing.s16'),'r');const guideFile=path.join(audioDir,'guide.s16');if(!p.desktop&&song.guide_ready&&fs.existsSync(guideFile))this.guideFd=fs.openSync(guideFile,'r');this.tape(p.id).event({action:'prepare',...p,backingSha256:song.sha256,initialTuning:this.store.setting('tuning:'+this.party,{vocal:1,backing:.65,offset:0})});this.changed();return p;}
  control(action,position){check(this.live,'当前无人演唱');check(!this.live.desktop,'本机伴奏由电脑上的播放器控制');const p=this.live,now=Date.now();check(!p.duet||p.duet.partner,'请先分句并等待搭档上麦',409);const previous={...p};if(action==='play'&&p.playing||action==='pause'&&!p.playing)return;if(action==='play'||action==='seek'){const pos=action==='seek'?Number(position):this.position(now);check(Number.isFinite(pos)&&pos>=0&&pos<this.song.duration,'进度无效');p.epoch++;p.position=pos;p.at=now+700;p.playing=true;p.status='singing';p.prepared=true;}else if(action==='pause'){p.position=this.position(now);p.at=now;p.playing=false;p.status='paused';}else throw new Error('播放操作无效');if(action==='seek'&&previous.playing)this.history.push({...previous,at:now,playing:false});if(previous.playing)this.mixClock.end(previous.epoch,now);
   if(p.playing)this.mixClock.begin(p,this.store.setting('tuning:'+this.party,{}).offset);
   this.tape(p.id).event({action,...p,issuedAt:now});this.history.push({...p});this.store.run('UPDATE performances SET status=? WHERE id=?',p.status,p.id);this.changed();}
  position(at=Date.now()){if(!this.live)return 0;return Math.max(0,Math.min(this.song.duration,this.live.position+(this.live.playing?Math.max(0,at-this.live.at)/1000:0)));}
- current(){return this.live?{...this.live,positionNow:this.position(),duration:this.song.duration,delay:this.delay,recording:this.recording(this.live)}:null;}
+ current(){return this.live?{...this.live,levels:this.audienceLevels,positionNow:this.position(),duration:this.song.duration,delay:this.delay,recording:this.recording(this.live)}:null;}
  changed(){tickVoice(this,Date.now());this.emit('state');}
- finish(reason='ended'){if(!this.live)return;const p={...this.live},finalPosition=this.position();this.live=null;this.mixClock.end(p.epoch,Date.now());this.holdUntil=Date.now()+this.delay+300;this.history.push({...p,playing:false,at:Date.now(),position:finalPosition,end:true});this.tape(p.id).event({action:'finish',at:Date.now(),reason});const summary=this.recording(p,true);this.store.run('UPDATE performances SET status=?,ended=?,manifest=? WHERE id=?',reason,Date.now(),JSON.stringify(summary),p.id);this.emit('recorded',p.id);this.changed();return p.id;}
+ finish(reason='ended'){if(!this.live)return;const p={...this.live},finalPosition=this.position();this.live=null;this.mixClock.end(p.epoch,Date.now());this.holdUntil=Date.now()+this.delay+300;this.history.push({...p,playing:false,at:Date.now(),position:finalPosition,end:true});this.tape(p.id).event({action:'finish',at:Date.now(),reason});const summary=this.recording(p,true);this.store.run('UPDATE performances SET status=?,ended=?,manifest=? WHERE id=?',reason,Date.now(),JSON.stringify(summary),p.id);if(this.cachePin){this.trackCache?.unpin(this.cachePin);this.cachePin=null;}this.emit('recorded',p.id);this.changed();return p.id;}
  receive(user,meta,data,{backup=false,client}={}){
   checkTime(meta);
   if(meta.kind==='vocal'||meta.kind==='backing'){
@@ -292,7 +292,9 @@ export class AudioRoom extends EventEmitter{
 
   const start=Math.round(pos*48000);
   const settings=this.store.setting('tuning:'+this.party,{});
-  const gainV=settings.vocal??1,gainB=settings.backing??.65;
+  const levels=this.audienceLevels||{};
+  const gainV=settings.vocal??1,gainB=(settings.backing??.65)*(levels.backing??100)/100;
+  const leadGain=(levels.lead??100)/100,partnerGain=(levels.partner??100)/100;
   const gainG=!p.duet&&this.guideFd!==undefined?settings.guide??0:0;
   const wet=settings.reverb??.15,limit=settings.limit??.92;
   const previous=this.previousMix||{vocal:0,backing:0,guide:0,wet:0};
@@ -309,7 +311,8 @@ export class AudioRoom extends EventEmitter{
    guide=this.mixGuide??=Buffer.alloc(3840);
    try{readTrack(this.guideFd,guide,start);}catch{guide=undefined;}
   }
-  this.previousMix={vocal:gainV,backing:gainB,guide:gainG,wet};
+  this.previousMix={vocal:gainV,backing:gainB,guide:gainG,wet,leadGain,partnerGain};
+  const fromLead=previous.leadGain??leadGain,fromPartner=previous.partnerGain??partnerGain;
 
   // Coefficients are constant over the 20 ms frame, including during a fade.
   const hpA=Math.exp(-2*Math.PI*(settings.highpass??80)/48000);
@@ -334,8 +337,11 @@ export class AudioRoom extends EventEmitter{
    if(p.desktop&&(i===0||bIndex===0)){
     desktopBlock=this.backingBlocks.get(p.epoch+':'+Math.floor((start+i)/960));
    }
-   const lead=leadBlock?.[vIndex]||0,second=partnerBlock?.[vIndex]||0;
-   const raw=p.duet?(lead+second)*Math.SQRT1_2:lead;
+   const lead=leadBlock?.[vIndex]||0;
+   const second=partnerBlock?.[vIndex]||0;
+   const a=lead*(fromLead+(leadGain-fromLead)*(i+1)/960);
+   const b=second*(fromPartner+(partnerGain-fromPartner)*(i+1)/960);
+   const raw=p.duet?(a+b)*Math.SQRT1_2:a;
    let vocal=raw;
    this.fx.hp=hpA*(this.fx.hp+vocal-this.fx.last);
    this.fx.last=vocal;
@@ -373,5 +379,5 @@ export class AudioRoom extends EventEmitter{
   trimBlocks(this.partnerBlocks,p.epoch,currentBlock-55);
   const limited=this.limiter.process(output,Math.min(.92,limit));this.encoder.write(0,Buffer.from(limited.buffer),{stream:0,kind:'programme',partner:p.duet?.partner,performance:p.id,user:p.user,epoch:p.epoch,pos:Math.max(0,pos-this.limiter.lookahead/48000),originAt:at,at:Date.now(),seq:this.seq++,rms:Math.sqrt(sumSquares/960)});
  }
- close(){clearInterval(this.timer);clearVoice(this);this.finish('interrupted');for(const tape of this.tapes.values())tape.close();if(this.fd!==undefined)fs.closeSync(this.fd);if(this.guideFd!==undefined)fs.closeSync(this.guideFd);this.encoder.close();}
+ close(){clearInterval(this.timer);clearVoice(this);this.finish('interrupted');if(this.cachePin){this.trackCache?.unpin(this.cachePin);this.cachePin=null;}for(const tape of this.tapes.values())tape.close();if(this.fd!==undefined)fs.closeSync(this.fd);if(this.guideFd!==undefined)fs.closeSync(this.guideFd);this.encoder.close();}
 }

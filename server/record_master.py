@@ -140,7 +140,18 @@ def locked_export(p,folder,song):
     def source(kind):
         spec=fmt.get(kind,{'format':'s16le','channels':1});name='vocal-original' if kind=='vocal' else 'backing-original'
         return folder/(name+('.f32' if spec['format']=='f32le' else '.pcm')),spec
-    raw,vfmt=source('vocal');backing,bfmt=source('backing') if p['desktop'] else (song/'backing.s16',{'format':'s16le','channels':2})
+    raw,vfmt=source('vocal')
+    # Long-term lossless FLAC tracks are canonical. Legacy S16 PCM may be an
+    # evictable playback cache; if absent, decode FLAC into the private export
+    # directory so recording/MV never depends on that cache.
+    backing_flac=song/'backing.flac';guide_flac=song/'guide.flac'
+    backing_s16=song/'backing.s16';guide_s16=song/'guide.s16'
+    if p['desktop']:
+        backing,bfmt=source('backing')
+    elif backing_flac.exists():
+        backing,bfmt=backing_flac,{'format':'s16le','channels':2}
+    else:
+        backing,bfmt=backing_s16,{'format':'s16le','channels':2}
     timing=folder/'timing.jsonl';settings_file=folder/'alignment-settings.json'
     assert raw.exists() and raw.stat().st_size>0,'这段演唱没有收到有效的录音文件'
     sources=[raw,timing]+([backing] if backing.exists() else [])+([fmt_file] if fmt_file.exists() else [])+([settings_file] if settings_file.exists() else [])
@@ -150,29 +161,51 @@ def locked_export(p,folder,song):
         spec=json.loads(partner_format.read_text())['vocal']
         partner_audio=partner/('vocal-original.f32' if spec['format']=='f32le' else 'vocal-original.pcm')
         sources.extend([partner_format,partner_audio,partner/'timing.jsonl'])
-    guide=song/'guide.s16'
+    guide=(guide_flac if guide_flac.exists() else guide_s16) if not p['desktop'] else guide_s16
     if guide.exists() and not p['desktop']:sources.append(guide)
     def revision():
-        value=[2,ALGORITHM_REVISION,p,[(str(f),f.stat().st_size,f.stat().st_mtime_ns) for f in sources]]
+        value=[3,ALGORITHM_REVISION,p,[(str(f),f.stat().st_size,f.stat().st_mtime_ns) for f in sources if f.exists()]]
         return hashlib.sha256(json.dumps(value,sort_keys=True).encode()).hexdigest()
     def stamp(f):
         s=f.stat()
         return f'{s.st_size}@{s.st_mtime_ns}'
-    stamps=list(map(stamp,sources))
+    stamps={str(f):stamp(f) for f in sources if f.exists()}
     fingerprint=revision();cache=folder/'download-v2'
+    songs_prefix=str(folder.parents[1]/'songs')+os.sep
+    def cache_usable(old):
+        if not isinstance(old,dict) or old.get('version')!=3 or old.get('algorithm')!=ALGORITHM_REVISION or old.get('input')!=p:return False
+        if not isinstance(old.get('stamps'),dict):return False
+        for name in old.get('files',{}).values():
+            if not (cache/name).is_file() or stamp(cache/name)!=old.get('outputs',{}).get(name):return False
+        actual={str(f):stamp(f) for f in sources if f.exists()}
+        for key,value in old['stamps'].items():
+            if key in actual:
+                if actual[key]!=value:return False
+            elif not key.startswith(songs_prefix) or pathlib.Path(key).exists():
+                return False
+        return all(key in old['stamps'] for key in actual)
     if (cache/'ready.json').exists():
-        old=json.loads((cache/'ready.json').read_text())
-        if old.get('revision')==fingerprint and all((cache/name).is_file() and stamp(cache/name)==old.get('outputs',{}).get(name) for name in old['files'].values()):return old
+        try:
+            old=json.loads((cache/'ready.json').read_text())
+            if cache_usable(old):return old
+        except (OSError,ValueError,KeyError,TypeError):pass
     rows=[json.loads(line) for line in timing.read_text().splitlines() if line.strip()]
     segments,cursor=playback_segments(rows,p)
     assert cursor<=RATE*3600,'这段录音过长，请由管理员单独导出'
     temp=pathlib.Path(tempfile.mkdtemp(prefix='master-tmp-',dir=folder));alignment={'appliedMs':0,'confidence':'review','reason':'no_reference'}
     try:
+        work_backing=backing;work_guide=guide
+        if not p['desktop'] and backing==backing_flac:
+            work_backing=temp/'song-backing.s16'
+            ff('-i',backing_flac,'-map','0:a:0','-ar',RATE,'-ac',2,'-c:a','pcm_s16le','-f','s16le',work_backing)
+        if not p['desktop'] and guide==guide_flac and guide_flac.exists():
+            work_guide=temp/'song-guide.s16'
+            ff('-i',guide_flac,'-map','0:a:0','-ar',RATE,'-ac',2,'-c:a','pcm_s16le','-f','s16le',work_guide)
         files={'vocal-original.flac':'vocal-original.flac','vocal-original.wav':'vocal-original.wav'}
         ff('-f',vfmt['format'],'-ar',RATE,'-ac',1,'-i',raw,'-c:a','flac','-sample_fmt','s32' if vfmt['format']=='f32le' else 's16','-compression_level','1',temp/'vocal-original.flac','-c:a','pcm_f32le',temp/'vocal-original.wav')
         if p['desktop'] and backing.exists():
             ff('-f',bfmt['format'],'-ar',RATE,'-ac',bfmt['channels'],'-i',backing,'-c:a','flac','-sample_fmt','s32' if bfmt['format']=='f32le' else 's16',temp/'backing.flac');files['backing.flac']='backing.flac'
-        if cursor and backing.exists():
+        if cursor and work_backing.exists():
             tuning=sorted([r for r in rows if r.get('kind')=='event' and r.get('action')=='tuning'],key=lambda r:r['at'])
             initial=next((r.get('initialTuning',{}) for r in rows if r.get('kind')=='event' and r.get('action')=='prepare'),{})
             settings=json.loads(settings_file.read_text()) if settings_file.exists() else {'mode':'auto','offsetMs':0}
@@ -219,14 +252,14 @@ def locked_export(p,folder,song):
                             if bps==2:values/=32768
                             writer.write(values.astype('<f4',copy=False).tobytes());remaining-=count
             if p['desktop']:align('backing',backing,bfmt,temp/'backing.f32')
-            else:assemble(backing,bfmt,temp/'backing.f32')
+            else:assemble(work_backing,bfmt,temp/'backing.f32')
             vocal_stats=signal_stats(temp/'vocal.f32');backing_stats=signal_stats(temp/'backing.f32',bfmt['channels'])
             if tracks:
                 alignment={'appliedMs':tracks[0],'partnerAppliedMs':tracks[1],'confidence':'manual','reason':'user_adjustment'}
             elif settings.get('mode')=='manual':alignment={'appliedMs':int(settings['offsetMs']),'confidence':'manual','reason':'user_adjustment'}
             elif settings.get('mode')=='original':alignment={'appliedMs':0,'confidence':'manual','reason':'original_timeline'}
             elif guide.exists() and not p['desktop'] and vocal_stats['validVoice']:
-                assemble(guide,{'format':'s16le','channels':2},temp/'guide.f32')
+                assemble(work_guide,{'format':'s16le','channels':2},temp/'guide.f32')
                 for name,channels in [('vocal',1),('guide',2)]:ff('-f','f32le','-ar',RATE,'-ac',channels,'-i',temp/(name+'.f32'),'-ar',8000,'-ac',1,'-f','f32le',temp/(name+'-8k.f32'))
                 alignment=estimate_delay(temp/'vocal-8k.f32',temp/'guide-8k.f32')
             if not vocal_stats['validVoice']:alignment.update(appliedMs=0,confidence='review',reason='no_effective_voice')
@@ -255,7 +288,7 @@ def locked_export(p,folder,song):
             ff('-i',temp/'mix.flac','-c:a','libmp3lame','-b:a','320k',temp/'mix.mp3');files.update({'mix.flac':'mix.flac','mix.mp3':'mix.mp3'})
             alignment.update(vocal=vocal_stats,backing=backing_stats,vocalGainDb=round(gain_v,2),backingGainDb=round(gain_b,2),durationSeconds=cursor/RATE)
         assert fingerprint==revision(),'录音正在补传，请稍后重试'
-        ready={'version':2,'algorithm':ALGORITHM_REVISION,'input':p,'stamps':stamps,'outputs':{name:stamp(temp/name) for name in files.values()},'revision':fingerprint,'files':files,'alignment':alignment,'sampleRate':RATE,'masterBits':24}
+        ready={'version':3,'algorithm':ALGORITHM_REVISION,'input':p,'stamps':stamps,'outputs':{name:stamp(temp/name) for name in files.values()},'revision':fingerprint,'files':files,'alignment':alignment,'sampleRate':RATE,'masterBits':24}
         cache.mkdir(mode=0o700,exist_ok=True)
         for name in files.values():(temp/name).replace(cache/name)
         (temp/'ready.json').write_text(json.dumps(ready,ensure_ascii=False,indent=2),encoding='utf-8');(temp/'ready.json').replace(cache/'ready.json')

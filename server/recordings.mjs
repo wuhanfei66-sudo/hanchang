@@ -8,11 +8,12 @@ import {check} from './store.mjs';
 import {command} from './jobs.mjs';
 import {recordingExpired,recordingExpiry,RECORDING_RETENTION_HOURS} from '../shared/recording-policy.mjs';
 import {installRecordingMedia} from './recording-media.mjs';
+import {markRecordingAccess} from './recording-inuse.mjs';
 
 const columns='p.id,p.party,p.user,p.song,p.status,p.started,p.ended,p.manifest,p.recording_deleted_at,p.semitones,u.name,u.avatar,s.title,s.duration,s.filename';
 const joined='FROM performances p JOIN users u ON u.id=p.user JOIN songs s ON s.id=p.song';
 const uuid=/^[a-f0-9-]{36}$/i;
-export function installRecordings(app,{store,dataDir,deferExports=()=>false}){
+export function installRecordings(app,{store,dataDir,deferExports=()=>false,guard=null}){
  const running=new Map(),timers=new Map(),queue=[];
  let busy=false,closed=false;
  function schedule(id,delay=650){
@@ -32,6 +33,7 @@ export function installRecordings(app,{store,dataDir,deferExports=()=>false}){
     }
     const stat=fs.statfsSync(dataDir);
     if(stat.bavail*stat.bsize<3*1024**3||info.seconds>900)return;
+    if(guard&&(guard.low()||!guard.canReserve(256*1024**2))){schedule(id,30000);return;}
     if(deferExports()){schedule(id,15000);return;}
     prepare(p,true).catch(error=>{
      if(error.deferred)schedule(id,15000);
@@ -76,6 +78,8 @@ export function installRecordings(app,{store,dataDir,deferExports=()=>false}){
  }
  async function render(p){
   if(deferExports())throw deferred();
+  const lease=guard?.reserve('recording-export',256*1024**2,{ttl:900000,emergency:true,note:p.id});
+  if(guard&&!lease)throw Object.assign(new Error('服务器正在整理空间，录音稍后自动准备'),{status:409,deferred:true});
   try{
    const input=masterInput(p);
    const text=await command(process.env.RECORDING_PYTHON||process.env.PYTHON||'python3',
@@ -85,7 +89,7 @@ export function installRecordings(app,{store,dataDir,deferExports=()=>false}){
    if(e.code===75)throw deferred();
    if(e.output?.trim())try{const result=JSON.parse(e.output.trim().split('\n').at(-1));throw Object.assign(new Error(result.error),{status:409});}catch(inner){if(inner.status)throw inner;}
    throw Object.assign(new Error('录音暂未准备好，请稍后重试'),{status:409});
-  }
+  }finally{if(lease)guard.release(lease.id);}
  }
  async function file(req,res){
   const p=performance(req),info=summary(p);check(!recordingExpired(p),'录音已超过72小时保留期，无法下载',410);check(info.downloadable,p.ended?'这段演唱尚未收到人声':'演唱结束后即可下载',409);const folder=path.join(dataDir,'recordings',p.id),file=req.params.file;check(['mix.mp3','mix.flac','vocal-original.wav','vocal-aligned.flac','vocal-original.flac','backing.flac','vocal-original.pcm','timing.jsonl','manifest.json'].includes(file),'文件不存在',404);
@@ -95,6 +99,7 @@ export function installRecordings(app,{store,dataDir,deferExports=()=>false}){
   if(['mix.mp3','mix.flac','vocal-original.wav','vocal-aligned.flac','vocal-original.flac'].includes(file)||file==='backing.flac'&&p.filename==='desktop-audio'){const ready=await prepare(p);check(ready.files[file],'这段演唱没有播放伴奏，请下载原始人声',409);source=path.join(folder,'download-v2',ready.files[file]);}
   else source=file==='backing.flac'?path.join(songAudioDir(dataDir,p.song,p.semitones),file):file==='vocal-original.pcm'?captureInfo(folder).file:path.join(folder,file);
   check(!recordingExpired(p),'录音已超过72小时保留期，无法下载',410);check(source&&fs.existsSync(source),'录音文件尚未就绪',404);
+  if(file!=='manifest.json'&&!file.endsWith('.jsonl'))markRecordingAccess(folder,res);
   const label={'mix.mp3':'合成录音.mp3','mix.flac':'无损混音.flac','vocal-original.wav':'原始人声.wav','vocal-aligned.flac':'对齐人声.flac','vocal-original.flac':'原始人声.flac','backing.flac':'伴奏.flac','vocal-original.pcm':'原始人声.pcm','timing.jsonl':'时间记录.jsonl'}[file];const stamp=new Date(p.started).toISOString().replace(/[:.]/g,'-').slice(0,19);const name=`${p.name}-${p.title}-${stamp}-${label}`.replace(/[\\/:*?"<>|\x00-\x1f]/g,'_');res.download(source,name);
  }
  app.get('/api/recordings/:performance/sync',async(req,res)=>{const p=performance(req);check(!recordingExpired(p),'录音已超过72小时保留期',410);check(summary(p).downloadable,'录音尚未就绪',409);const result=await prepare(p);res.set('Cache-Control','no-store').json(result.alignment);});

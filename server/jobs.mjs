@@ -14,6 +14,8 @@ import {createHash} from 'node:crypto';
 import {check} from './store.mjs';
 import {deepseekReviewKey,reviewLyricsWithDeepSeek} from './deepseek-lyric-review.mjs';
 import {MAIN_PRIORITY_FILE,syncMainMediaPriority} from './media-priority.mjs';
+import {lowDiskError} from './storage-guard.mjs';
+import {healthyFlac,referencePath,wavHeader,cleanupIntermediates} from './media-files.mjs';
 
 export function command(exe,args,timeout=300000,env=process.env){return new Promise((resolve,reject)=>{const child=spawn(exe,args,{env,stdio:['ignore','pipe','pipe']});
  // A conversion that is already running when the room gets busy should
@@ -27,10 +29,12 @@ export async function fileHash(file){const digest=createHash('sha256');for await
 export function readJob(file){try{return JSON.parse(fs.readFileSync(file,'utf8'));}catch{return null;}}
 export function writeJob(file,value){fs.mkdirSync(path.dirname(file),{recursive:true,mode:0o700});const tmp=file+'.next-'+process.pid;fs.writeFileSync(tmp,JSON.stringify(value),{mode:0o600});fs.renameSync(tmp,file);}
 export class Jobs{
- constructor(store,dir,onChange,helpers,deferHeavy=()=>false){
+ constructor(store,dir,onChange,helpers,deferHeavy=()=>false,storage={}){
   this.store=store;this.dir=dir;this.onChange=onChange;this.running=false;this.closed=false;
   this.helpers=helpers;
   this.deferHeavy=deferHeavy;
+  this.guard=storage.guard||null;
+  this.trackCache=storage.trackCache||null;
   this.shutdown=new AbortController();
   this.lookupLyrics=createLyricLookup();
   this.syncPriority();
@@ -52,7 +56,10 @@ export class Jobs{
   const result=this.store.run('UPDATE songs SET detail=? WHERE id=? AND deleted_at IS NULL AND detail IS NOT ?',detail,s.id,detail);
   if(result.changes)this.onChange(s.party);
  }
- async convert(input,folder,extra=[]){const output=await command(process.env.PYTHON||'python3',[fileURLToPath(new URL('./convert.py',import.meta.url)),input,folder,...extra],300000,{...process.env,HAN_MEDIA_DIR:this.dir});return JSON.parse(output.trim().split('\n').at(-1));}
+ async convert(input,folder,extra=[]){let need=256*1024**2;try{need=Math.max(need,fs.statSync(input).size*3);}catch{}const lease=this.guard?.reserve('job-convert',need,{ttl:600000,note:'transcode'});if(this.guard&&!lease)throw lowDiskError();try{const output=await command(process.env.PYTHON||'python3',[fileURLToPath(new URL('./convert.py',import.meta.url)),input,folder,...extra],300000,{...process.env,HAN_MEDIA_DIR:this.dir});return JSON.parse(output.trim().split('\n').at(-1));}finally{if(lease)this.guard.release(lease.id);}}
+ referenceOf(s,folder=null){return referencePath(s,folder||path.join(this.dir,'songs',s.id));}
+ lowDetail(){return this.guard?.low()?'等待服务器释放空间':null;}
+ async ensureSeparationWav(folder,sourceSha256){const wav=path.join(folder,'separation-source.wav'),flac=path.join(folder,'separation-source.flac');if(fs.existsSync(wav)){const info=wavHeader(wav);if(info)return wav;}const header=healthyFlac(flac,{rate:44100,channels:2,bits:16});if(!header)return null;const need=Math.max(64*1024**2,header.frames*4+8*1024**2);const lease=this.guard?.reserve('job-separation-wav',need,{ttl:300000,note:'decode reference wav'});if(this.guard&&!lease)throw lowDiskError();const temp=path.join(folder,'.separation-source.wav.'+process.pid+'.tmp');try{await command('ffmpeg',['-nostdin','-v','error','-y','-threads','1','-i',flac,'-map','0:a:0','-ar','44100','-ac','2','-c:a','pcm_s16le',temp],120000);const info=wavHeader(temp);if(!info||info.frames!==header.frames||info.channels!==2||info.rate!==44100)throw new Error('参考音频解码校验失败');fs.renameSync(temp,wav);return wav;}finally{try{fs.rmSync(temp,{force:true});}catch{}if(lease)this.guard.release(lease.id);}}
  localWorkerOnline(spool, maxAge){
   const heartbeat=readJob(path.join(spool,'worker.json'));
   return heartbeat&&heartbeat.state!=='stopping'&&Date.now()-heartbeat.updated<maxAge;
@@ -63,7 +70,13 @@ export class Jobs{
   const validInput=job?.sourceSha256===sourceSha256&&fs.existsSync(input)&&job.inputSha256===await fileHash(input);
   const reusable=validInput&&['queued','running','ready'].includes(job.state);
   if(!reusable){
-   if(!validInput){this.status(s,'正在解码原唱');await this.convert(s.original,folder,[...keyArgs,'--prepare-original']);}if(this.closed||!this.isActive(s.id))return null;
+   if(!validInput){
+    this.status(s,'正在解码原唱');
+    if(!fs.existsSync(input)&&healthyFlac(path.join(folder,'separation-source.flac'),{rate:44100,channels:2,bits:16}))await this.ensureSeparationWav(folder,sourceSha256);
+    else if(s.original&&fs.existsSync(s.original))await this.convert(s.original,folder,[...keyArgs,'--prepare-original']);
+    else await this.ensureSeparationWav(folder,sourceSha256);
+    if(!fs.existsSync(input))throw temporarySeparationError('原唱预处理暂未完成，等待自动恢复');
+   }if(this.closed||!this.isActive(s.id))return null;
    const helperOnline=this.helpers?.online(s.party);
    if(!helperOnline&&!this.localWorkerOnline(spool,20000))throw temporarySeparationError('原唱分离服务暂未启动，等待自动恢复');
    job={version:1,song:s.id,state:'queued',created:Date.now(),inputSha256:await fileHash(input),sourceSha256,
@@ -76,7 +89,12 @@ export class Jobs{
  separationState(s,job){
   if(!job||job.song!==s.id)throw temporarySeparationError('分离任务记录丢失');
   if(job.state==='ready'||job.state==='cancelled')return job.state;
+  if(job.state==='waiting_space'){
+   return job.spaceStage==='cleaning'?'正在整理可回收缓存':job.spaceStage==='resuming'?'空间已恢复，等待继续处理':job.spaceStage==='admin'?'空间持续不足，需要管理员处理':'等待服务器释放空间';
+  }
+  if(job.state==='queued'&&job.spaceStage==='resuming')return '空间已恢复，等待继续处理';
   if(job.state==='failed')throw job.retryable===false?new Error(job.error||'原唱文件无法分离，请检查文件'):temporarySeparationError(job.error||'分离进程中断');
+  if(this.guard?.low()&&job.state==='queued')return '等待服务器释放空间';
   const helperDetail=this.helpers?.progress(s.id);
   if(!helperDetail&&!this.helpers?.online(s.party)&&!this.localWorkerOnline(path.join(this.dir,'uvr-jobs'),30000)){
    throw temporarySeparationError('原唱分离服务已中断');
@@ -84,36 +102,53 @@ export class Jobs{
   return helperDetail||(job.state==='queued'?'正在等待分离':
    '正在分离伴奏与人声'+(Number.isFinite(job.progress)?' · '+Math.round(Math.max(0,Math.min(1,job.progress))*100)+'%':''));
  }
+  // The same job record is still the active attempt for a song that is still separating.
+  // A 重新分离 reset replaces or removes the job file and re-queues the song.
+  separationAttemptCurrent(s,job){
+   const latest=readJob(path.join(this.dir,'uvr-jobs',s.id+'.json'));
+   if(!job||!latest||latest.song!==s.id||latest.created!==job.created)return false;
+   if(typeof this.store.get==='function'){
+    const row=this.store.get('SELECT status FROM songs WHERE id=?',s.id);
+    if(row&&row.status!=='separating')return false;
+   }
+   return true;
+  }
  async finishSeparation(s,folder,job){
-  if(this.closed||!this.isActive(s.id))return null;
+  if(this.closed||!this.isActive(s.id)||!this.separationAttemptCurrent(s,job))return null;
   const input=path.join(folder,'separation-source.wav'),jobFile=path.join(this.dir,'uvr-jobs',s.id+'.json');
   this.status(s,'正在生成播放音轨');const separated=path.join(folder,'separated');
   const backingFile=path.join(separated,'backing.wav'),guideFile=path.join(separated,'guide.wav');
   let meta;
   try{
    meta=await this.convert(backingFile,folder);
-   if(this.closed||!this.isActive(s.id))return null;
+   if(this.closed||!this.isActive(s.id)||!this.separationAttemptCurrent(s,job))return null;
    const guide=await this.convert(guideFile,folder,['--guide']);
-   if(this.closed||!this.isActive(s.id))return null;
+   if(this.closed||!this.isActive(s.id)||!this.separationAttemptCurrent(s,job))return null;
    if(Math.abs(meta.duration-guide.duration)>=.025){
     fs.rmSync(path.join(separated,'worker-cache.json'),{force:true});
     throw new Error('分离音轨长度不一致');
    }
   }catch(error){
    if(error.code===75)throw error;
-   if(this.closed||!this.isActive(s.id))return null;
+   if(this.closed||!this.isActive(s.id)||!this.separationAttemptCurrent(s,job))return null;
    if(!fs.existsSync(backingFile)||!fs.existsSync(guideFile)||!fs.existsSync(path.join(separated,'worker-cache.json'))){
     writeJob(jobFile,{...job,state:'failed',retryable:true,error:'分离产物需重新生成'});
    }
    throw temporarySeparationError('生成播放音轨失败，稍后自动重试');
   }
-  this.store.run('UPDATE songs SET guide_ready=1,reference=? WHERE id=? AND deleted_at IS NULL',input,s.id);
+  if(!this.separationAttemptCurrent(s,job))return null;
+  const reference=healthyFlac(path.join(folder,'separation-source.flac'),{rate:44100,channels:2,bits:16})?path.join(folder,'separation-source.flac'):(fs.existsSync(input)?input:s.reference);
+  this.store.run('UPDATE songs SET guide_ready=1,reference=? WHERE id=? AND deleted_at IS NULL',reference,s.id);
+  try{
+   const cleaned=cleanupIntermediates(folder,{...s,guide_ready:1,duration:(Number.isFinite(meta.duration)?meta.duration:s.duration)}, {reference});
+   if(cleaned.bytes)fs.appendFileSync(path.join(this.dir,'storage','events.jsonl'),JSON.stringify({at:Date.now(),action:'separation-intermediates',song:s.id,...cleaned})+'\n',{mode:0o600});
+  }catch{}
   return {...meta,sha256:job.sourceSha256};
  }
  // Do not let a long transcription request drain the desktop's work queue.
  // Keep at most two unclaimed inputs per eligible party, with a global cap.
  nextHelperInput(){
-  if(!this.helpers?.online || this.closed || this.deferHeavy())return null;
+  if(!this.helpers?.online || this.closed || this.deferHeavy() || this.guard?.low())return null;
   const count=this.store.get("SELECT count(*) n FROM songs WHERE status='separating' AND deleted_at IS NULL");
   if(count.n>=6)return null;
   const pools=this.store.all("SELECT party,MIN(created) oldest FROM songs WHERE deleted_at IS NULL AND source_mode='original' AND status='queued' AND retry_at<=? GROUP BY party ORDER BY oldest",Date.now());
@@ -140,6 +175,7 @@ export class Jobs{
    if(next){await this.processSong(next,null,true);return;}
   }
   if(this.running)return;
+  const low=!!this.guard?.low();
   const separating=this.store.all("SELECT * FROM songs WHERE status='separating' AND deleted_at IS NULL ORDER BY created");
   for(const s of separating){
    if(s.retry_at>Date.now())continue;
@@ -151,6 +187,7 @@ export class Jobs{
    // of completed tracks is deferred. Recheck after callbacks can start a song.
    if(detail==='ready'){
     if(this.deferHeavy())continue;
+    if(low){if(s.detail!=='等待服务器释放空间')this.status(s,'等待服务器释放空间');continue;}
     await this.processSong(s,job);return;
    }
    if(detail==='cancelled'){
@@ -159,7 +196,7 @@ export class Jobs{
   }
   // Leave queued rows and retry budgets untouched until the room is idle.
   // The process-level media lock still handles contention after this check.
-  if(this.deferHeavy())return;
+  if(this.deferHeavy()||low)return;
   const pending=this.store.get("SELECT id,party FROM songs WHERE status='aligning' AND retry_at>0 AND retry_at<=? AND deleted_at IS NULL ORDER BY retry_at LIMIT 1",Date.now());
   if(pending){
    this.running=this.aligning=true;
@@ -209,7 +246,7 @@ export class Jobs{
    if(Array.isArray(rows)&&rows.some(row=>row?.timingSource==='lrc')){
     const timed=finishImportedLyrics(rows,meta.duration);
     const settings=aiSettings(this.store,s.party);
-    const enhance=(s.source_mode==='original'||s.reference)&&settings.key&&!settings.disabled&&timed.some(needsLrcWords);
+    const enhance=(s.source_mode==='original'||this.referenceOf(s))&&settings.key&&!settings.disabled&&timed.some(needsLrcWords);
     this.store.run("UPDATE songs SET status=?,detail=?,duration=?,sha256=?,timed=?,processing_retries=0,alignment_retries=0,retry_at=? WHERE id=? AND deleted_at IS NULL",
      enhance?'aligning':'ready',enhance?'等待补齐逐字时间':importedLyricDetail(timed),meta.duration,meta.sha256,JSON.stringify(timed),enhance?Date.now():0,s.id);
     return;
@@ -234,7 +271,7 @@ export class Jobs{
     // title alone never opts someone into a new paid upload of audio.
     if(found?.lyrics && found.timed?.length && found.timed.every(row=>row.estimated&&!row.manual&&row.timingSource!=='lrc') && !this.deferHeavy()){
      try{
-      const ref=job?{...s,guide_ready:1,reference:path.join(folder,'separation-source.wav')}:s;
+      const ref=job?{...s,guide_ready:1,reference:referencePath(s,folder)||s.reference}:s;
       const activity=await this.lyricActivity(ref);
       if(activity){
        found.timed=ensureLyricTiming(recognitionRows(found.timed),meta.duration,{activity});
@@ -251,10 +288,16 @@ export class Jobs{
    this.store.run("UPDATE songs SET status=?,detail=?,duration=?,sha256=?,processing_retries=0,alignment_retries=0,retry_at=? WHERE id=? AND deleted_at IS NULL",
     s.lyrics?'aligning':'ready',s.lyrics?'等待自动对齐歌词':'',meta.duration,meta.sha256,s.lyrics?Date.now():0,s.id);}
   catch(error){
-   if(error.code===75){
+   if(job&&!this.separationAttemptCurrent(s,job)){
+    // 重新分离 replaced this attempt; leave the new queue entry untouched.
+   }else if(error.code===75){
     // Slot contention never consumes a song's failure or retry budget.
     if(!this.closed)this.store.run('UPDATE songs SET status=?,detail=?,retry_at=? WHERE id=? AND deleted_at IS NULL',
       job?'separating':'queued','演唱或后台任务进行中，稍后自动转码',Date.now()+12000,s.id);
+   }else if(error.code==='LOW_DISK'){
+    // Disk pressure pauses work without spending the song's retry budget.
+    if(!this.closed)this.store.run('UPDATE songs SET status=?,detail=?,retry_at=? WHERE id=? AND deleted_at IS NULL',
+      job?'separating':'queued',this.lowDetail()||'等待服务器释放空间',Date.now()+12000,s.id);
    }else this.failSong(s,error);
   }
   finally{this[flag]=false;if(!this.closed)this.onChange(s.party);}
@@ -307,23 +350,26 @@ export class Jobs{
     fd=fs.openSync(lock,'wx',0o600);
    }
    fs.writeSync(fd,String(process.pid));heartbeat=setInterval(()=>{try{const now=new Date();fs.futimesSync(fd,now,now);}catch{}},30000);heartbeat.unref();
-   return await this.alignUnlocked(songId,{retry});
+   const lease=this.guard?.reserve('job-align',128*1024**2,{ttl:900000,note:'lyrics alignment'});
+   if(this.guard&&!lease){this.store.run("UPDATE songs SET status='aligning',detail=?,retry_at=? WHERE id=? AND deleted_at IS NULL",'等待服务器释放空间',Date.now()+12000,songId);return;}
+   try{return await this.alignUnlocked(songId,{retry});}finally{if(lease)this.guard.release(lease.id);}
   }finally{
    clearInterval(heartbeat);if(fd!==undefined){try{if(fs.existsSync(lock)&&fs.statSync(lock).ino===fs.fstatSync(fd).ino)fs.unlinkSync(lock);}finally{fs.closeSync(fd);}}
   }
  }
  async lyricActivity(s){
-  const folder=path.join(this.dir,'songs',s.id),vocal=path.join(folder,'guide.flac'),file=s.guide_ready&&fs.existsSync(vocal)?vocal:s.reference;
+  const folder=path.join(this.dir,'songs',s.id),vocal=path.join(folder,'guide.flac'),file=s.guide_ready&&fs.existsSync(vocal)?vocal:this.referenceOf(s,folder);
   if(!file||!fs.existsSync(file))return null;const stat=fs.statSync(file),source=file===vocal?'separated-vocal':'reference-energy',fingerprint=JSON.stringify([1,file,stat.size,stat.mtimeMs,source]),cache=path.join(folder,'lyric-activity.json'),prior=readJob(cache);
   if(prior?.fingerprint===fingerprint)return prior;
   const evidence=JSON.parse(await command(process.env.PYTHON||'python3',[fileURLToPath(new URL('./lyric_activity.py',import.meta.url)),file,source]));writeJob(cache,{...evidence,fingerprint});return evidence;
  }
  recordQwenCall(s){return this.store.transaction(()=>{check(!this.closed&&this.isActive(s.id),'歌词任务已停止');const usage=this.store.setting('ai-usage:'+s.party,{calls:0});this.store.set('ai-usage:'+s.party,{calls:usage.calls+1});});}
  async alignQwen(s,settings,{onSubmit,retry=false}={}){
-  const folder=path.join(this.dir,'songs',s.id),vocal=path.join(folder,'guide.flac');
-  const source=s.source_mode==='original'&&s.guide_ready&&fs.existsSync(vocal)?vocal:s.reference;
+  const folder=path.join(this.dir,'songs',s.id),vocal=path.join(folder,'guide.flac'),reference=this.referenceOf(s,folder);
+  const source=s.source_mode==='original'&&s.guide_ready&&fs.existsSync(vocal)?vocal:reference;
+  if(!source)throw new Error('原唱参考文件不存在');
   const sources=[{name:source===vocal?'vocal':'reference',file:source}];
-  if(source===vocal&&fs.existsSync(s.reference)&&path.resolve(source)!==path.resolve(s.reference))sources.push({name:'original',file:s.reference});
+  if(source===vocal&&reference&&path.resolve(source)!==path.resolve(reference))sources.push({name:'original',file:reference});
   const probe=JSON.parse(await command('ffprobe',['-v','error','-show_entries','format=duration','-of','json',source]));const referenceDuration=Math.min(1800,Number(probe.format?.duration)||s.duration);
   let alignment={offset:0,review:false};if(s.source_mode!=='original'){
    alignment=JSON.parse((await command(process.env.PYTHON||'python3',[fileURLToPath(new URL('./align_reference.py',import.meta.url)),folder,source])).trim());
@@ -348,8 +394,8 @@ export class Jobs{
   if(this.closed)return;
   this.store.run("UPDATE songs SET status='ready',detail=? WHERE id=? AND lyrics=? AND timed=? AND deleted_at IS NULL",alignmentDetail(best||result.rows,{referenceReview:alignment.review,interrupted:result.warning}),s.id,s.lyrics,currentTimed);this.onChange(s.party);
  }
- async alignUnlocked(songId,{retry=false}={}){const s=this.store.get('SELECT * FROM songs WHERE id=? AND deleted_at IS NULL',songId);if(!s||!s.lyrics)return;const settings=aiSettings(this.store,s.party);
-  if(!settings.key||!s.reference||settings.disabled){try{await this.lyricActivity(s);}catch{}this.estimateLyrics(songId,!settings.key?'未配置识别服务，已生成估算时间':!s.reference?'未提供原唱，已生成估算时间':'识别服务已停用，已生成估算时间');return;}
+ async alignUnlocked(songId,{retry=false}={}){const s=this.store.get('SELECT * FROM songs WHERE id=? AND deleted_at IS NULL',songId);if(!s||!s.lyrics)return;const settings=aiSettings(this.store,s.party);const reference=this.referenceOf(s);
+  if(!settings.key||!reference||settings.disabled){try{await this.lyricActivity(s);}catch{}this.estimateLyrics(songId,!settings.key?'未配置识别服务，已生成估算时间':!reference?'未提供原唱，已生成估算时间':'识别服务已停用，已生成估算时间');return;}
   const spent=this.store.setting('ai-usage:'+s.party,{calls:0});
   this.store.run("UPDATE songs SET status='aligning',detail='正在对齐歌词',retry_at=0 WHERE id=? AND deleted_at IS NULL",s.id);this.onChange(s.party);
   try{if(settings.provider==='qwen-filetrans'){
@@ -361,7 +407,7 @@ export class Jobs{
    let old=[];
    try{old=recognitionRows(JSON.parse(s.timed));}catch{}
    const hasImported=old.some(row=>row.timingSource==='lrc');
-   const url=await safeEndpoint(settings.endpoint||'https://api.openai.com/v1/audio/transcriptions');const ref=path.join(this.dir,'songs',s.id,'reference.mp3');await command('ffmpeg',['-nostdin','-y','-v','error','-protocol_whitelist','file,pipe','-format_whitelist','aac,ac3,aiff,amr,ape,asf,au,caf,dsf,dts,eac3,flac,iff,matroska,webm,mov,mp3,ogg,tta,wav,wv','-i',s.reference,'-map','0:a:0','-t','1800','-ar','16000','-ac','1','-b:a','64k',ref]);const alignment=JSON.parse((await command(process.env.PYTHON||'python3',[fileURLToPath(new URL('./align_reference.py',import.meta.url)),path.dirname(ref),ref])).trim());const cacheKey=createHash('sha256').update(fs.readFileSync(ref)).update(s.lyrics).update(settings.model||'whisper-1').update(settings.endpoint||'default').update(String(settings.referenceOffset||0)).digest('hex');const cache=this.store.setting('alignment-cache:'+s.id,{});if(!hasImported&&!retry&&cache.key===cacheKey&&Array.isArray(cache.lines)&&!lyricQuality(cache.lines).missing){this.store.run("UPDATE songs SET timed=?,status='ready',detail='已载入歌词缓存' WHERE id=? AND deleted_at IS NULL",JSON.stringify(cache.lines),s.id);this.onChange(s.party);return;}const form=new FormData();form.set('file',new Blob([fs.readFileSync(ref)],{type:'audio/mpeg'}),'reference.mp3');form.set('model',settings.model||'whisper-1');form.set('response_format','verbose_json');form.append('timestamp_granularities[]','word');form.set('prompt',s.lyrics.slice(0,1000));check(spent.calls<(settings.maxCalls||30),'本场AI调用次数已到上限');this.store.set('ai-usage:'+s.party,{calls:spent.calls+1});const response=await fetch(url,{method:'POST',headers:{Authorization:'Bearer '+settings.key},body:form,redirect:'error',signal:AbortSignal.timeout(180000)});check(response.ok,'AI对齐失败，请检查服务、模型和额度');const data=await response.json();fs.writeFileSync(path.join(this.dir,'songs',s.id,'alignment-source.json'),JSON.stringify(data));const words=(Array.isArray(data.words)?data.words:[]).filter(word=>typeof word.word==='string'&&Number.isFinite(word.start)&&Number.isFinite(word.end)&&word.start>=0&&word.end>=word.start&&word.end<=1800);check(words.length,'服务未返回逐词时间戳，请使用支持该能力的模型');const norm=x=>x.toLowerCase().replace(/[^\p{L}\p{N}]/gu,'');let text='',times=[];for(const word of words){const w=norm(word.word||'');for(let i=0;i<w.length;i++){text+=w[i];times.push(Number(word.start)+(Number(word.end)-Number(word.start))*i/w.length);}}
+   const url=await safeEndpoint(settings.endpoint||'https://api.openai.com/v1/audio/transcriptions');const ref=path.join(this.dir,'songs',s.id,'reference.mp3');await command('ffmpeg',['-nostdin','-y','-v','error','-protocol_whitelist','file,pipe','-format_whitelist','aac,ac3,aiff,amr,ape,asf,au,caf,dsf,dts,eac3,flac,iff,matroska,webm,mov,mp3,ogg,tta,wav,wv','-i',reference,'-map','0:a:0','-t','1800','-ar','16000','-ac','1','-b:a','64k',ref]);const alignment=JSON.parse((await command(process.env.PYTHON||'python3',[fileURLToPath(new URL('./align_reference.py',import.meta.url)),path.dirname(ref),ref])).trim());const cacheKey=createHash('sha256').update(fs.readFileSync(ref)).update(s.lyrics).update(settings.model||'whisper-1').update(settings.endpoint||'default').update(String(settings.referenceOffset||0)).digest('hex');const cache=this.store.setting('alignment-cache:'+s.id,{});if(!hasImported&&!retry&&cache.key===cacheKey&&Array.isArray(cache.lines)&&!lyricQuality(cache.lines).missing){this.store.run("UPDATE songs SET timed=?,status='ready',detail='已载入歌词缓存' WHERE id=? AND deleted_at IS NULL",JSON.stringify(cache.lines),s.id);this.onChange(s.party);return;}const form=new FormData();form.set('file',new Blob([fs.readFileSync(ref)],{type:'audio/mpeg'}),'reference.mp3');form.set('model',settings.model||'whisper-1');form.set('response_format','verbose_json');form.append('timestamp_granularities[]','word');form.set('prompt',s.lyrics.slice(0,1000));check(spent.calls<(settings.maxCalls||30),'本场AI调用次数已到上限');this.store.set('ai-usage:'+s.party,{calls:spent.calls+1});const response=await fetch(url,{method:'POST',headers:{Authorization:'Bearer '+settings.key},body:form,redirect:'error',signal:AbortSignal.timeout(180000)});check(response.ok,'AI对齐失败，请检查服务、模型和额度');const data=await response.json();fs.writeFileSync(path.join(this.dir,'songs',s.id,'alignment-source.json'),JSON.stringify(data));const words=(Array.isArray(data.words)?data.words:[]).filter(word=>typeof word.word==='string'&&Number.isFinite(word.start)&&Number.isFinite(word.end)&&word.start>=0&&word.end>=word.start&&word.end<=1800);check(words.length,'服务未返回逐词时间戳，请使用支持该能力的模型');const norm=x=>x.toLowerCase().replace(/[^\p{L}\p{N}]/gu,'');let text='',times=[];for(const word of words){const w=norm(word.word||'');for(let i=0;i<w.length;i++){text+=w[i];times.push(Number(word.start)+(Number(word.end)-Number(word.start))*i/w.length);}}
    let cursor=0;let timed=s.lyrics.split(/\r?\n/).map(line=>line.trim()).filter(Boolean).map(line=>{const needle=norm(line),index=needle?text.indexOf(needle,cursor):-1;if(index<0)return {text:line,time:null,review:true};cursor=index+needle.length;const time=times[index]+(alignment.review?0:alignment.offset)+(settings.referenceOffset||0);return Number.isFinite(time)&&time>=0&&time<=s.duration?{text:line,time,review:!!alignment.review}:{text:line,time:null,review:true};});
    if(old.some(needsLrcWords)){
     const input=path.join(path.dirname(ref),'lyric-match-input.json');
