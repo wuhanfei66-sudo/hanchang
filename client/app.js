@@ -1509,9 +1509,12 @@ function queueMarkup() {
 
 const songCollator = new Intl.Collator('zh-Hans-CN-u-co-pinyin', {numeric: true, sensitivity: 'base'});
 const songStatus = {queued: '等待处理', processing: '正在处理', separating: '正在分离伴奏', aligning: '正在对齐歌词', needs_key: '需要歌曲密钥', failed: '处理失败'};
-// Songs that still need (or failed) UVR separation; existing-backing uploads are complete without a guide track.
-const unseparatedSong = song => song.source_mode === 'original' && song.filename !== 'desktop-audio' &&
-  (['queued', 'processing', 'separating', 'failed', 'needs_key'].includes(song.status) || (song.status === 'ready' && !song.guide_ready));
+// Songs that still need (or failed) UVR separation. Existing-backing uploads
+// without a vocal stem can also be re-separated from their uploaded audio.
+const backingOnlySong = song => song.source_mode === 'backing' && song.status === 'ready' && !song.guide_ready;
+const unseparatedSong = song => song.filename !== 'desktop-audio' &&
+  (backingOnlySong(song) || (song.source_mode === 'original' &&
+    (['queued', 'processing', 'separating', 'failed', 'needs_key'].includes(song.status) || (song.status === 'ready' && !song.guide_ready))));
 let separateBatch = null;
 const separateBatchActive = () => !!separateBatch && separateBatch.party === state.party.id;
 
@@ -2236,10 +2239,12 @@ async function doAction(action, button) {
   }
   if (action === 'reseparate') {
     const song = state.songs.find(s => s.id === button.dataset.song);
-    if (song && ['queued', 'processing', 'separating'].includes(song.status) &&
+    if (song && backingOnlySong(song) &&
+      !window.confirm(`《${song.title}》目前只有伴奏，没有原唱人声。重新分离会把上传的音频当作原唱重新分轨，期间暂时不能点唱，完成后恢复。继续吗？`)) return;
+    if (song && !backingOnlySong(song) && ['queued', 'processing', 'separating'].includes(song.status) &&
       !window.confirm(`《${song.title}》正在等待或正在分离，重新分离会放弃当前进度并从头开始。继续吗？`)) return;
     button.disabled = true;
-    try { await act('reseparate', {song: button.dataset.song}); notify('已重新加入分离队列'); }
+    try { await act('reseparate', {song: button.dataset.song}); notify(backingOnlySong(song) ? '已按原唱重新加入分离队列' : '已重新加入分离队列'); }
     finally { if (button.isConnected) button.disabled = false; }
     return;
   }
@@ -2262,7 +2267,7 @@ async function doAction(action, button) {
     if (!isAdmin() || !separateBatch || !separateBatchActive()) return;
     const songs = [...separateBatch.selected];
     if (!songs.length) return;
-    if (!window.confirm(`确认对选中的 ${songs.length} 首未分离歌曲重新开始分离？已有分离进度会被放弃，歌词和其他歌曲不受影响。`)) return;
+    if (!window.confirm(`确认对选中的 ${songs.length} 首未分离歌曲重新开始分离？已有分离进度会被放弃；仅有伴奏的歌曲会按原唱重新分轨，期间暂时不能点唱，完成后恢复。歌词和其他歌曲不受影响。`)) return;
     button.disabled = true;
     try {
       const result = await act('reseparate-batch', {songs});

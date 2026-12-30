@@ -71,7 +71,7 @@ test('重新分离会清除派生文件与任务，保留原唱、密钥、歌�
     assert.equal(song.lyrics, '第一句\n第二句');
     assert.match(song.timed, /第一句/);
     for (const kept of ['original.mp3', 'key.kgg']) assert(exists(path.join(target.folder, kept)), kept + ' 应保留');
-    for (const removed of ['separation-source.wav', 'separation-source.flac', 'backing.flac', 'backing.m4a', 'backing.s16', 'guide.flac', 'guide.m4a', 'guide.s16', 'reference.mp3', 'decoded.audio', 'lyric-activity.json']) {
+    for (const removed of ['separation-source.wav', 'separation-source.flac', 'backing.flac', 'backing.m4a', 'backing.s16', 'guide.flac', 'guide.m4a', 'guide.s16', 'decoded.audio', 'lyric-activity.json']) {
       assert(!exists(path.join(target.folder, removed)), removed + ' 应清除');
     }
     for (const removed of ['separated', 'pitch-v1']) assert(!exists(path.join(target.folder, removed)), removed + ' 应清除');
@@ -80,24 +80,46 @@ test('重新分离会清除派生文件与任务，保留原唱、密钥、歌�
   } finally { await f.close(); }
 });
 
-test('只有未分离的原唱歌曲可以重新分离；已分离、已有伴奏和桌面上麦不受影响', async () => {
+test('仅有伴奏的歌曲重新分离时转为原唱模式并保留上传音频；已分离和桌面上麦不受影响', async () => {
   const f = await fixture();
   try {
     const ready = f.song({status: 'ready', guide_ready: 1});
     assert.equal(needsSeparation(f.s.get('SELECT * FROM songs WHERE id=?', ready.id)), false);
     assert.equal((await f.act(f.viewer, 'reseparate', {song: ready.id})).status, 409);
-    const backing = f.song({status: 'ready', guide_ready: 0, source_mode: 'backing'});
-    assert.equal(needsSeparation(f.s.get('SELECT * FROM songs WHERE id=?', backing.id)), false);
-    assert.equal((await f.act(f.admin, 'reseparate', {song: backing.id})).status, 409);
     const desktop = f.song({status: 'ready', guide_ready: 0});
     f.s.run("UPDATE songs SET filename='desktop-audio' WHERE id=?", desktop.id);
     assert.equal(needsSeparation(f.s.get('SELECT * FROM songs WHERE id=?', desktop.id)), false);
+    const backing = f.song({status: 'ready', guide_ready: 0, source_mode: 'backing'});
+    assert.equal(needsSeparation(f.s.get('SELECT * FROM songs WHERE id=?', backing.id)), true);
+    assert.equal((await f.act(f.viewer, 'reseparate', {song: backing.id})).status, 200);
+    const row = f.s.get('SELECT * FROM songs WHERE id=?', backing.id);
+    assert.equal(row.source_mode, 'original');
+    assert.equal(row.status, 'queued');
+    assert.equal(row.guide_ready, 0);
+    assert.equal(row.reference, null);
+    assert.equal(row.detail, '已重新加入分离队列');
+    assert.match(row.timed, /第一句/);
+    assert(exists(path.join(backing.folder, 'original.mp3')));
+    for (const removed of ['backing.flac', 'backing.m4a', 'backing.s16', 'separated', 'pitch-v1']) assert(!exists(path.join(backing.folder, removed)), removed + ' 应清除');
     const needsKey = f.song({status: 'needs_key'});
     assert.equal((await f.act(f.viewer, 'reseparate', {song: needsKey.id})).status, 200);
     assert.equal(f.s.get('SELECT status FROM songs WHERE id=?', needsKey.id).status, 'queued');
     assert(exists(path.join(needsKey.folder, 'key.kgg')));
     assert.equal((await f.act(f.outside, 'reseparate', {song: needsKey.id})).status, 403);
     assert.equal((await f.act(f.viewer, 'reseparate', {song: id()})).status, 404);
+  } finally { await f.close(); }
+});
+
+test('重新分离保留上传的原唱参考文件，不删除用户素材', async () => {
+  const f = await fixture();
+  try {
+    const target = f.song({status: 'failed', reference: null});
+    const uploaded = path.join(target.folder, 'reference.mp3');
+    fs.writeFileSync(uploaded, 'uploaded-reference');
+    f.s.run('UPDATE songs SET reference=? WHERE id=?', uploaded, target.id);
+    assert.equal((await f.act(f.viewer, 'reseparate', {song: target.id})).status, 200);
+    assert(exists(uploaded));
+    assert.equal(f.s.get('SELECT reference FROM songs WHERE id=?', target.id).reference, null);
   } finally { await f.close(); }
 });
 
@@ -172,12 +194,11 @@ test('管理员可批量开始分离未分离歌曲，普通成员、主持人�
     assert.equal((await f.act(f.admin, 'reseparate-batch', {songs: Array.from({length: 101}, () => id())})).status, 400);
     const result = await f.act(f.admin, 'reseparate-batch', {songs: ids});
     assert.equal(result.status, 200);
-    assert.deepEqual(new Set(result.data.result.started), new Set([failed.id, separating.id, queued.id, needsKey.id]));
+    assert.deepEqual(new Set(result.data.result.started), new Set([failed.id, separating.id, queued.id, needsKey.id, backing.id]));
     const reasons = Object.fromEntries(result.data.result.skipped.map(item => [item.song, item.reason]));
     assert.equal(reasons[ready.id], 'not_unseparated');
-    assert.equal(reasons[backing.id], 'not_unseparated');
     assert.equal(reasons[onStage.id], 'on_stage');
-    for (const target of [failed, separating, queued, needsKey]) {
+    for (const target of [failed, separating, queued, needsKey, backing]) {
       const song = f.s.get('SELECT * FROM songs WHERE id=?', target.id);
       assert.equal(song.status, 'queued');
       assert.equal(song.detail, '已重新加入分离队列');
@@ -186,5 +207,6 @@ test('管理员可批量开始分离未分离歌曲，普通成员、主持人�
     }
     assert.equal(f.s.get('SELECT status FROM songs WHERE id=?', onStage.id).status, 'failed');
     assert.equal(f.s.get('SELECT status FROM songs WHERE id=?', ready.id).status, 'ready');
+    assert.equal(f.s.get('SELECT source_mode FROM songs WHERE id=?', backing.id).source_mode, 'original');
   } finally { await f.close(); }
 });
